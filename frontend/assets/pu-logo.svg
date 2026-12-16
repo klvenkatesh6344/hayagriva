@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="Parul University NAAC A++ Official Logo">
+  <rect width="200" height="200" rx="12" fill="#E31E3C"/>
+  <text x="95" y="54" text-anchor="middle" font-family="Arial Black, Segoe UI, sans-serif" font-size="38" font-weight="900" fill="#FFFFFF" letter-spacing="-1">Parul</text>
+  <circle cx="155" cy="30" r="9" fill="none" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="155" y="34" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">R</text>
+  <text x="100" y="92" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="31" font-weight="400" fill="#FFFFFF">University</text>
+  <rect x="0" y="108" width="200" height="54" fill="#FFD200"/>
+  <text x="64" y="139" text-anchor="middle" font-family="Arial Black, Segoe UI, sans-serif" font-size="23" font-weight="900" fill="#222222">NAAC</text>
+  <text x="64" y="152" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.2" font-weight="800" fill="#222222">ACCREDITED UNIVERSITY</text>
+  <circle cx="131" cy="135" r="19" fill="#E31E3C"/>
+  <text x="131" y="145" text-anchor="middle" font-family="Arial Black, sans-serif" font-size="27" font-weight="900" fill="#FFFFFF">A</text>
+  <text x="168" y="144" text-anchor="middle" font-family="Arial Black, sans-serif" font-size="26" font-weight="900" fill="#222222">++</text>
+  <polygon points="100,171 102.8,177 109.2,177.8 104.5,182.2 105.7,188.6 100,185.5 94.3,188.6 95.5,182.2 90.8,177.8 97.2,177" fill="#FFFFFF"/>
+  <polygon points="75,176 77,180.5 81.8,181 78.2,184.3 79.1,189 75,186.7 70.9,189 71.8,184.3 68.2,181 73,180.5" fill="#FFFFFF"/>
+  <polygon points="125,176 127,180.5 131.8,181 128.2,184.3 129.1,189 125,186.7 120.9,189 121.8,184.3 118.2,181 123,180.5" fill="#FFFFFF"/>
+</svg>

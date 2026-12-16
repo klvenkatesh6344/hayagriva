@@ -1,0 +1,1092 @@
+(() => {
+  "use strict";
+
+  const SAMPLE_SUBJECTS = [
+    { subject_code: "CS301", subject_name: "Data Structure Algorithms", theory_credits: 4, lab_credits: 2, lab_batches: 2 },
+    { subject_code: "CS302", subject_name: "Operating System", theory_credits: 3, lab_credits: 1, lab_batches: 2 },
+    { subject_code: "CS303", subject_name: "Data Base Management System", theory_credits: 3, lab_credits: 1, lab_batches: 2 },
+    { subject_code: "MA301", subject_name: "Mathematics", theory_credits: 3, lab_credits: 0, lab_batches: 2 },
+    { subject_code: "HS301", subject_name: "Professional Skills", theory_credits: 2, lab_credits: 0, lab_batches: 2 },
+  ];
+
+  const state = {
+    activePage: "branches",
+    navHistory: [],
+    branches: [],
+    selectedCategory: "ALL",
+    selectedBranchId: null,
+    selectedSemester: 1,
+    totalStudents: 3000,
+    divisionCapacity: 75,
+    timelineLabel: `AY ${new Date().getFullYear()}-${String(new Date().getFullYear() + 1).slice(-2)} • Odd Term`,
+    effectiveDate: new Date().toISOString().slice(0, 10),
+    curriculumRefId: "",
+    revisionNote: "",
+    subjects: structuredClone(SAMPLE_SUBJECTS),
+    references: [],
+    branchSnapshots: [],
+    loadedSnapshotId: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmt(n) {
+    const val = Number(n || 0);
+    return Number.isInteger(val) ? String(val) : val.toFixed(2);
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function showToast(msg) {
+    const toast = $("toast");
+    toast.textContent = msg;
+    toast.classList.remove("hidden");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => toast.classList.add("hidden"), 3200);
+  }
+
+  async function api(url, options = {}) {
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      ...options,
+    });
+    const contentType = res.headers.get("Content-Type") || "";
+    if (!res.ok) {
+      let errMsg = `HTTP ${res.status}`;
+      if (contentType.includes("application/json")) {
+        const j = await res.json();
+        errMsg = j.error || errMsg;
+      }
+      throw new Error(errMsg);
+    }
+    return contentType.includes("application/json") ? res.json() : res;
+  }
+
+  /* ---------------- Multi-Page Navigation & Backtrack ---------------- */
+  function navigateTo(pageName, { recordHistory = true } = {}) {
+    if (recordHistory && state.activePage && state.activePage !== pageName) {
+      state.navHistory.push({
+        page: state.activePage,
+        branchId: state.selectedBranchId,
+        semester: state.selectedSemester,
+      });
+    }
+    state.activePage = pageName;
+
+    document.querySelectorAll(".page-section").forEach((el) => {
+      el.classList.toggle("active", el.id === `page-${pageName}`);
+    });
+
+    const navTarget =
+      pageName === "semesters" || pageName === "calculator" ? "branches" : pageName;
+    document.querySelectorAll(".nav-link").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.nav === navTarget);
+    });
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+
+    if (pageName === "branches") loadBranches();
+    if (pageName === "timeline") loadTimeline();
+    if (pageName === "curriculum") loadCurriculumRefs();
+    if (pageName === "overview") loadOverview();
+  }
+
+  async function goBack() {
+    const prev = state.navHistory.pop();
+    if (!prev) {
+      if (state.activePage === "calculator") {
+        await openBranchSemesters(state.selectedBranchId, { recordHistory: false });
+      } else {
+        navigateTo("branches", { recordHistory: false });
+      }
+      return;
+    }
+
+    if (prev.page === "semesters" && prev.branchId) {
+      await openBranchSemesters(prev.branchId, { recordHistory: false });
+    } else if (prev.page === "calculator" && prev.branchId) {
+      await openCalculator(prev.branchId, prev.semester, { recordHistory: false });
+    } else {
+      navigateTo(prev.page, { recordHistory: false });
+    }
+  }
+
+  /* ---------------- Page 1: Branch Directory ---------------- */
+  async function loadBranches() {
+    const data = await api("/api/branches");
+    state.branches = data.branches;
+    $("hero-branch-count").textContent = String(state.branches.length);
+    renderBranchGrid();
+    populateBranchDropdowns();
+  }
+
+  function renderBranchGrid() {
+    const q = $("branch-search").value.trim().toLowerCase();
+    const grid = $("branch-card-grid");
+    grid.innerHTML = "";
+
+    const filtered = state.branches.filter((b) => {
+      const catOk =
+        state.selectedCategory === "ALL" || (b.category || "") === state.selectedCategory;
+      const searchOk =
+        !q ||
+        b.code.toLowerCase().includes(q) ||
+        b.name.toLowerCase().includes(q) ||
+        (b.description || "").toLowerCase().includes(q);
+      return catOk && searchOk;
+    });
+
+    if (!filtered.length) {
+      grid.innerHTML = `<p class="muted">No branches matched "${escapeHtml(q)}".</p>`;
+      return;
+    }
+
+    filtered.forEach((b) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "branch-card";
+      card.innerHTML = `
+        <div>
+          <div class="branch-card-top">
+            <div>
+              <span class="code-chip">${escapeHtml(b.code)}</span>
+              <span class="level-pill">${escapeHtml(b.programme_level || "B.Tech")}</span>
+            </div>
+            <span class="sem-badge">${b.configured_semesters}/${b.total_semesters} sems</span>
+          </div>
+          <h3>${escapeHtml(b.name)}</h3>
+          <p>${escapeHtml(b.description || "Faculty of Engineering and Technology")}</p>
+        </div>
+        <div class="branch-card-cta">
+          <span>Select Semester &amp; Calculate</span>
+          <span>&rarr;</span>
+        </div>
+      `;
+      card.addEventListener("click", () => openBranchSemesters(b.id));
+      grid.appendChild(card);
+    });
+  }
+
+  function populateBranchDropdowns() {
+    const branchOpts = state.branches
+      .map((b) => `<option value="${b.id}">${escapeHtml(b.code)} — ${escapeHtml(b.name)}</option>`)
+      .join("");
+    $("timeline-branch-filter").innerHTML = `<option value="">All FET Branches</option>${branchOpts}`;
+
+    const codeOpts = state.branches
+      .map((b) => `<option value="${escapeHtml(b.code)}">${escapeHtml(b.code)} — ${escapeHtml(b.name)}</option>`)
+      .join("");
+    $("ref-branch").innerHTML = `<option value="ALL">All FET Branches</option>${codeOpts}`;
+
+    const semOpts = Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}">Semester ${i + 1}</option>`).join("");
+    $("timeline-sem-filter").innerHTML = `<option value="">All Semesters</option>${semOpts}`;
+  }
+
+  /* ---------------- Page 2: Semester Selection ---------------- */
+  async function openBranchSemesters(branchId, { recordHistory = true } = {}) {
+    if (!state.branches.length) await loadBranches();
+    const branch = state.branches.find((b) => b.id === branchId) || state.branches[0];
+    if (!branch) return;
+
+    state.selectedBranchId = branch.id;
+    const tl = await api(`/api/snapshots?branch_id=${branch.id}`);
+    state.branchSnapshots = tl.snapshots || [];
+
+    $("sem-crumb-branch").textContent = `${branch.code} — ${branch.name}`;
+    $("sem-page-branch-title").textContent = `${branch.code} — ${branch.name}`;
+    $("sem-page-branch-desc").textContent = branch.description || "Faculty of Engineering and Technology";
+    $("delete-branch-btn").classList.toggle("hidden", Boolean(branch.is_default));
+
+    const latestBySem = new Map();
+    state.branchSnapshots.forEach((s) => {
+      if (!latestBySem.has(s.semester_number)) {
+        latestBySem.set(s.semester_number, s);
+      }
+    });
+
+    const grid = $("semester-card-grid");
+    grid.innerHTML = "";
+    for (let sem = 1; sem <= branch.total_semesters; sem++) {
+      const snap = latestBySem.get(sem);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `semester-card ${snap ? "configured" : ""}`;
+      card.innerHTML = snap
+        ? `
+          <div>
+            <div class="eyebrow">CONFIGURED &bull; ${escapeHtml(snap.timeline_label)}</div>
+            <h3>Semester ${sem}</h3>
+            <div class="semester-meta">
+              <span>Students: <strong class="mono">${snap.total_students}</strong> &bull; Divisions: <strong class="mono">${snap.total_divisions}</strong></span>
+              <span>Per-Div: <strong class="mono">${fmt(snap.per_div_total_hours)} hrs/wk</strong></span>
+              <span>Overall: <strong class="mono">${fmt(snap.overall_total_hours)} hrs/wk</strong></span>
+            </div>
+          </div>
+          <div class="branch-card-cta">
+            <span>Open Calculator</span>
+            <span>&rarr;</span>
+          </div>
+        `
+        : `
+          <div>
+            <div class="eyebrow">NEW WORKSHEET</div>
+            <h3>Semester ${sem}</h3>
+            <div class="semester-meta">
+              <span>No saved calculation yet.</span>
+              <span>Click to enter student intake &amp; subjects.</span>
+            </div>
+          </div>
+          <div class="branch-card-cta">
+            <span>Configure Semester</span>
+            <span>&rarr;</span>
+          </div>
+        `;
+      card.addEventListener("click", () => openCalculator(branch.id, sem));
+      grid.appendChild(card);
+    }
+
+    navigateTo("semesters", { recordHistory });
+  }
+
+  /* ---------------- Page 3: Workload Calculator ---------------- */
+  async function openCalculator(branchId, sem, { recordHistory = true } = {}) {
+    if (!state.branches.length) await loadBranches();
+    const branch = state.branches.find((b) => b.id === branchId);
+    if (!branch) return;
+
+    state.selectedBranchId = branch.id;
+    state.selectedSemester = sem;
+
+    $("calc-crumb-branch-btn").textContent = branch.code;
+    $("calc-crumb-sem").textContent = `Semester ${sem}`;
+    $("calc-heading").textContent = `${branch.code} (${branch.name}) — Semester ${sem}`;
+    $("calc-subheading").textContent = branch.description || "Weekly teaching workload calculation";
+    $("print-timestamp").textContent = `Generated: ${new Date().toLocaleString()}`;
+
+    const qSelect = $("quick-sem-select");
+    qSelect.innerHTML = "";
+    for (let s = 1; s <= branch.total_semesters; s++) {
+      const opt = document.createElement("option");
+      opt.value = String(s);
+      opt.textContent = `Semester ${s}`;
+      qSelect.appendChild(opt);
+    }
+    qSelect.value = String(sem);
+
+    const res = await api(`/api/snapshots/latest?branch_id=${branch.id}&semester=${sem}`);
+    if (res.snapshot) {
+      applySnapshotToForm(res.snapshot);
+    } else {
+      markUnsaved();
+      syncFormInputs();
+      renderSubjectsTable();
+      renderCalculationOutputs();
+    }
+
+    navigateTo("calculator", { recordHistory });
+  }
+
+  function applySnapshotToForm(snap) {
+    state.totalStudents = snap.total_students;
+    state.divisionCapacity = snap.division_capacity;
+    state.timelineLabel = snap.timeline_label;
+    state.effectiveDate = snap.effective_date;
+    state.curriculumRefId = snap.curriculum_ref_id ? String(snap.curriculum_ref_id) : "";
+    state.revisionNote = snap.revision_note || "";
+    state.subjects = snap.subjects.map((s) => ({
+      subject_code: s.subject_code || "",
+      subject_name: s.subject_name,
+      theory_credits: s.theory_credits,
+      lab_credits: s.lab_credits,
+      lab_batches: s.lab_batches,
+    }));
+
+    syncFormInputs();
+    markSaved(snap);
+    renderSubjectsTable();
+    renderCalculationOutputs();
+  }
+
+  function syncFormInputs() {
+    $("total-students").value = state.totalStudents;
+    $("division-capacity").value = state.divisionCapacity;
+    $("timeline-label").value = state.timelineLabel;
+    $("effective-date").value = state.effectiveDate;
+    $("curriculum-ref-select").value = state.curriculumRefId;
+    $("revision-note").value = state.revisionNote;
+  }
+
+  function computeLiveWorkload() {
+    const students = Math.max(0, Math.round(Number(state.totalStudents) || 0));
+    const capacity = Math.max(1, Math.round(Number(state.divisionCapacity) || 1));
+    const totalDivisions = students === 0 ? 0 : Math.ceil(students / capacity);
+    const fullDivisions = Math.floor(students / capacity);
+    const remainder = students % capacity;
+
+    let breakdown = "0 students enrolled";
+    if (students > 0) {
+      breakdown =
+        remainder === 0
+          ? `${totalDivisions} divisions × ${capacity} students`
+          : `${totalDivisions} divisions (${fullDivisions}×${capacity} + 1×${remainder})`;
+    }
+
+    const rows = state.subjects.map((s, idx) => {
+      const tc = Math.max(0, Number(s.theory_credits) || 0);
+      const lc = Math.max(0, Number(s.lab_credits) || 0);
+      const batches = Math.max(0, Math.round(Number(s.lab_batches) || 0));
+
+      const thDiv = tc * 1;
+      const labDiv = lc * 2 * batches;
+      const totDiv = thDiv + labDiv;
+
+      return {
+        sno: idx + 1,
+        subject_code: s.subject_code || "",
+        subject_name: s.subject_name || "",
+        theory_credits: tc,
+        lab_credits: lc,
+        lab_batches: batches,
+        theory_hours_per_div: thDiv,
+        lab_hours_per_div: labDiv,
+        total_hours_per_div: totDiv,
+        overall_theory_hours: thDiv * totalDivisions,
+        overall_lab_hours: labDiv * totalDivisions,
+        overall_total_hours: totDiv * totalDivisions,
+      };
+    });
+
+    const sum = (key) => rows.reduce((acc, r) => acc + r[key], 0);
+    return {
+      totalDivisions,
+      breakdown,
+      rows,
+      totals: {
+        theoryCredits: sum("theory_credits"),
+        labCredits: sum("lab_credits"),
+        perDivTheory: sum("theory_hours_per_div"),
+        perDivLab: sum("lab_hours_per_div"),
+        perDivTotal: sum("total_hours_per_div"),
+        overallTheory: sum("overall_theory_hours"),
+        overallLab: sum("overall_lab_hours"),
+        overallTotal: sum("overall_total_hours"),
+      },
+    };
+  }
+
+  function renderCalculationOutputs() {
+    const calc = computeLiveWorkload();
+    $("total-divisions-display").textContent = String(calc.totalDivisions);
+    $("division-breakdown-display").textContent = calc.breakdown;
+
+    const tbody = $("subjects-tbody");
+    const existingRows = tbody.querySelectorAll("tr");
+    if (existingRows.length !== calc.rows.length) {
+      renderSubjectsTable();
+      return;
+    }
+
+    calc.rows.forEach((r, idx) => {
+      const tr = existingRows[idx];
+      tr.querySelector(".c-th-div").textContent = fmt(r.theory_hours_per_div);
+      tr.querySelector(".c-lab-div").textContent = fmt(r.lab_hours_per_div);
+      tr.querySelector(".c-tot-div").textContent = fmt(r.total_hours_per_div);
+      tr.querySelector(".c-ov-th").textContent = fmt(r.overall_theory_hours);
+      tr.querySelector(".c-ov-lab").textContent = fmt(r.overall_lab_hours);
+      tr.querySelector(".c-ov-tot").textContent = fmt(r.overall_total_hours);
+    });
+
+    renderTableFooter(calc.totals);
+    renderKpis(calc.totals);
+  }
+
+  function renderSubjectsTable() {
+    const calc = computeLiveWorkload();
+    const tbody = $("subjects-tbody");
+    tbody.innerHTML = "";
+
+    calc.rows.forEach((r, idx) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="num muted">${r.sno}</td>
+        <td><input class="code-input" type="text" value="${escapeHtml(r.subject_code)}" placeholder="Code" data-field="subject_code" data-idx="${idx}"></td>
+        <td><input class="name-input" type="text" value="${escapeHtml(r.subject_name)}" placeholder="Subject name" data-field="subject_name" data-idx="${idx}"></td>
+        <td class="num"><input class="num-input" type="number" min="0" step="0.5" value="${r.theory_credits}" data-field="theory_credits" data-idx="${idx}"></td>
+        <td class="num"><input class="num-input" type="number" min="0" step="0.5" value="${r.lab_credits}" data-field="lab_credits" data-idx="${idx}"></td>
+        <td class="num"><input class="num-input" type="number" min="0" step="1" value="${r.lab_batches}" data-field="lab_batches" data-idx="${idx}"></td>
+        <td class="num c-th-div">${fmt(r.theory_hours_per_div)}</td>
+        <td class="num c-lab-div">${fmt(r.lab_hours_per_div)}</td>
+        <td class="num c-tot-div"><strong>${fmt(r.total_hours_per_div)}</strong></td>
+        <td class="num c-ov-th">${fmt(r.overall_theory_hours)}</td>
+        <td class="num c-ov-lab">${fmt(r.overall_lab_hours)}</td>
+        <td class="num col-emphasis c-ov-tot">${fmt(r.overall_total_hours)}</td>
+        <td class="no-print"><button class="row-del-btn" type="button" title="Remove subject" data-del-idx="${idx}">&times;</button></td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    tbody.querySelectorAll("input").forEach((inp) => {
+      inp.addEventListener("input", (e) => {
+        const i = Number(e.target.dataset.idx);
+        const field = e.target.dataset.field;
+        state.subjects[i][field] =
+          e.target.type === "number" ? Number(e.target.value || 0) : e.target.value;
+        markUnsaved();
+        renderCalculationOutputs();
+      });
+    });
+
+    tbody.querySelectorAll("[data-del-idx]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const i = Number(e.currentTarget.dataset.delIdx);
+        state.subjects.splice(i, 1);
+        markUnsaved();
+        renderSubjectsTable();
+      });
+    });
+
+    renderTableFooter(calc.totals);
+    renderKpis(calc.totals);
+  }
+
+  function renderTableFooter(t) {
+    $("subjects-tfoot").innerHTML = `
+      <tr>
+        <td></td>
+        <td></td>
+        <td>GRAND TOTAL (PER WEEK)</td>
+        <td class="num">${fmt(t.theoryCredits)}</td>
+        <td class="num">${fmt(t.labCredits)}</td>
+        <td class="num muted">—</td>
+        <td class="num">${fmt(t.perDivTheory)}</td>
+        <td class="num">${fmt(t.perDivLab)}</td>
+        <td class="num">${fmt(t.perDivTotal)}</td>
+        <td class="num">${fmt(t.overallTheory)}</td>
+        <td class="num">${fmt(t.overallLab)}</td>
+        <td class="num col-emphasis">${fmt(t.overallTotal)}</td>
+        <td class="no-print"></td>
+      </tr>
+    `;
+  }
+
+  function renderKpis(t) {
+    $("kpi-per-div-theory").textContent = fmt(t.perDivTheory);
+    $("kpi-per-div-lab").textContent = fmt(t.perDivLab);
+    $("kpi-overall-theory").textContent = fmt(t.overallTheory);
+    $("kpi-overall-lab").textContent = fmt(t.overallLab);
+    $("kpi-overall-total").textContent = fmt(t.overallTotal);
+  }
+
+  function markUnsaved() {
+    state.loadedSnapshotId = null;
+    const badge = $("snapshot-badge");
+    badge.textContent = "Unsaved Draft";
+    badge.className = "status-badge draft";
+  }
+
+  function markSaved(snapshot) {
+    state.loadedSnapshotId = snapshot.id;
+    const badge = $("snapshot-badge");
+    badge.textContent = `Saved Snapshot #${snapshot.id}`;
+    badge.className = "status-badge saved";
+  }
+
+  /* ---------------- Curriculum References ---------------- */
+  async function loadCurriculumRefs() {
+    const data = await api("/api/curriculum");
+    state.references = data.references;
+    const sel = $("curriculum-ref-select");
+    const prev = sel.value || state.curriculumRefId;
+    sel.innerHTML = `<option value="">None linked</option>`;
+    state.references.forEach((r) => {
+      const opt = document.createElement("option");
+      opt.value = String(r.id);
+      opt.textContent = `${r.title} (${r.authority} • ${r.academic_year})`;
+      sel.appendChild(opt);
+    });
+    sel.value = prev;
+    renderCurriculumList();
+  }
+
+  function renderCurriculumList() {
+    const list = $("curriculum-list");
+    if (!state.references.length) {
+      list.innerHTML = `<p class="muted">No Government or statutory curriculum references uploaded yet.</p>`;
+      return;
+    }
+    list.innerHTML = "";
+    state.references.forEach((r) => {
+      const card = document.createElement("div");
+      card.className = "record-card ref-item";
+      const fileInfo = r.file_name
+        ? `<span>File: <strong class="mono">${escapeHtml(r.file_name)}</strong> (${Math.max(1, Math.round(r.file_size / 1024))} KB)</span>`
+        : `<span class="muted">Metadata record (no file attached)</span>`;
+
+      card.innerHTML = `
+        <div>
+          <div class="eyebrow">${escapeHtml(r.authority)} &bull; ${escapeHtml(r.academic_year)}</div>
+          <strong>${escapeHtml(r.title)}</strong>
+          <div class="record-meta">
+            <span>Branch: <strong>${escapeHtml(r.branch_code)}</strong></span>
+            <span>Sem: <strong>${r.semester_number === 0 ? "All" : r.semester_number}</strong></span>
+            <span>Effective: <strong class="mono">${escapeHtml(r.effective_date)}</strong></span>
+            <span>Linked Calculations: <strong class="mono">${r.linked_snapshots}</strong></span>
+            ${fileInfo}
+          </div>
+          ${r.notes ? `<p class="muted small" style="margin:6px 0 0">${escapeHtml(r.notes)}</p>` : ""}
+        </div>
+        <div class="record-actions">
+          ${r.stored_filename ? `<a class="btn btn-secondary btn-sm" href="/api/curriculum/${r.id}/download">Download</a>` : ""}
+          <button class="btn btn-danger-outline btn-sm" type="button" data-del-ref="${r.id}">Delete</button>
+        </div>
+      `;
+      list.appendChild(card);
+    });
+
+    list.querySelectorAll("[data-del-ref]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        const id = Number(e.currentTarget.dataset.delRef);
+        await api(`/api/curriculum/${id}`, { method: "DELETE" });
+        showToast("Curriculum reference deleted.");
+        await loadCurriculumRefs();
+      });
+    });
+  }
+
+  /* ---------------- Timeline & Overview ---------------- */
+  async function loadTimeline() {
+    if (!state.branches.length) await loadBranches();
+    const bId = $("timeline-branch-filter").value;
+    const sem = $("timeline-sem-filter").value;
+    const params = new URLSearchParams();
+    if (bId) params.set("branch_id", bId);
+    if (sem) params.set("semester", sem);
+    const data = await api(`/api/snapshots?${params.toString()}`);
+
+    const list = $("timeline-list");
+    if (!data.snapshots.length) {
+      list.innerHTML = `<p class="muted">No saved calculation snapshots yet. Save a calculation inside any Branch &amp; Semester to build your timeline.</p>`;
+      return;
+    }
+
+    list.innerHTML = "";
+    data.snapshots.forEach((s) => {
+      const card = document.createElement("div");
+      card.className = "record-card";
+      card.innerHTML = `
+        <div>
+          <div class="eyebrow">${escapeHtml(s.effective_date)} &bull; ${escapeHtml(s.timeline_label)}</div>
+          <strong>${escapeHtml(s.branch_code)} — ${escapeHtml(s.branch_name)} (Semester ${s.semester_number})</strong>
+          <div class="record-meta">
+            <span>Students: <strong class="mono">${s.total_students}</strong></span>
+            <span>Divisions: <strong class="mono">${s.total_divisions}</strong> (cap ${s.division_capacity})</span>
+            <span>Per-Div Hrs: <strong class="mono">${fmt(s.per_div_total_hours)}</strong></span>
+            <span>Overall Theory: <strong class="mono">${fmt(s.overall_theory_hours)}</strong></span>
+            <span>Overall Lab: <strong class="mono">${fmt(s.overall_lab_hours)}</strong></span>
+            <span class="col-emphasis">Grand Overall: <strong class="mono">${fmt(s.overall_total_hours)} hrs/wk</strong></span>
+          </div>
+          <div class="record-meta">
+            <span>Curriculum Ref: <strong>${escapeHtml(s.curriculum_title || "None linked")}</strong></span>
+            ${s.revision_note ? `<span>Note: ${escapeHtml(s.revision_note)}</span>` : ""}
+          </div>
+        </div>
+        <div class="record-actions">
+          <button class="btn btn-primary btn-sm" type="button" data-load-snap="${s.id}">Open Calculator</button>
+          <button class="btn btn-outline btn-sm" type="button" data-exp-snap="${s.id}" data-fmt="xlsx">.xlsx</button>
+          <button class="btn btn-outline btn-sm" type="button" data-exp-snap="${s.id}" data-fmt="pdf">.pdf</button>
+          <button class="btn btn-danger-outline btn-sm" type="button" data-del-snap="${s.id}">Delete</button>
+        </div>
+      `;
+      list.appendChild(card);
+    });
+
+    list.querySelectorAll("[data-load-snap]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        const id = Number(e.currentTarget.dataset.loadSnap);
+        const res = await api(`/api/snapshots/${id}`);
+        const snap = res.snapshot;
+        await openCalculator(snap.branch_id, snap.semester_number);
+        applySnapshotToForm(snap);
+        showToast(`Loaded snapshot #${id}`);
+      });
+    });
+
+    list.querySelectorAll("[data-exp-snap]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const id = Number(e.currentTarget.dataset.expSnap);
+        const format = e.currentTarget.dataset.fmt;
+        downloadExport(format, { snapshot_id: id });
+      });
+    });
+
+    list.querySelectorAll("[data-del-snap]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        const id = Number(e.currentTarget.dataset.delSnap);
+        await api(`/api/snapshots/${id}`, { method: "DELETE" });
+        showToast("Timeline snapshot deleted.");
+        await loadTimeline();
+      });
+    });
+  }
+
+  async function loadOverview() {
+    const ov = await api("/api/overview");
+    $("overview-kpis").innerHTML = `
+      <div class="kpi-box">
+        <div class="eyebrow">FET BRANCHES / ACTIVE SEMS</div>
+        <div class="kpi-value mono">${ov.branch_count} / ${ov.configured_branch_semesters}</div>
+        <div class="muted small">departments tracked</div>
+      </div>
+      <div class="kpi-box">
+        <div class="eyebrow">TOTAL STUDENTS / DIVISIONS</div>
+        <div class="kpi-value mono">${ov.total_students} / ${ov.total_divisions}</div>
+        <div class="muted small">enrolled across configured sems</div>
+      </div>
+      <div class="kpi-box">
+        <div class="eyebrow">OVERALL THEORY + LAB</div>
+        <div class="kpi-value mono">${fmt(ov.overall_theory_hours)} + ${fmt(ov.overall_lab_hours)}</div>
+        <div class="muted small">weekly hours across FET</div>
+      </div>
+      <div class="kpi-box kpi-box-primary">
+        <div class="eyebrow">FET GRAND WEEKLY WORKLOAD</div>
+        <div class="kpi-value mono">${fmt(ov.overall_total_hours)}</div>
+        <div class="muted small">total teaching hours / week</div>
+      </div>
+    `;
+
+    const tbody = $("overview-tbody");
+    if (!ov.latest_semesters.length) {
+      tbody.innerHTML = `<tr><td colspan="11" class="muted" style="text-align:center;padding:24px;">No semesters saved yet. Select a branch and save a semester calculation to populate this summary.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = "";
+    ov.latest_semesters.forEach((r) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${escapeHtml(r.branch_code)}</strong> <span class="muted">${escapeHtml(r.branch_name)}</span></td>
+        <td class="num">Sem ${r.semester_number}</td>
+        <td>${escapeHtml(r.timeline_label)}</td>
+        <td>${escapeHtml(r.curriculum_title || "—")}</td>
+        <td class="num">${r.total_students}</td>
+        <td class="num">${r.total_divisions}</td>
+        <td class="num">${fmt(r.per_div_total_hours)}</td>
+        <td class="num">${fmt(r.overall_theory_hours)}</td>
+        <td class="num">${fmt(r.overall_lab_hours)}</td>
+        <td class="num col-emphasis">${fmt(r.overall_total_hours)}</td>
+        <td><button class="btn btn-outline btn-sm" type="button" data-jump-branch="${r.branch_id}" data-jump-sem="${r.semester_number}">Open</button></td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    tbody.querySelectorAll("[data-jump-branch]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const bId = Number(e.currentTarget.dataset.jumpBranch);
+        const sem = Number(e.currentTarget.dataset.jumpSem);
+        openCalculator(bId, sem);
+      });
+    });
+  }
+
+  /* ---------------- Exports & Clipboard ---------------- */
+  function buildCurrentPayload() {
+    return {
+      branch_id: state.selectedBranchId,
+      semester_number: state.selectedSemester,
+      total_students: Number($("total-students").value || 0),
+      division_capacity: Number($("division-capacity").value || 1),
+      timeline_label: $("timeline-label").value.trim(),
+      effective_date: $("effective-date").value,
+      revision_note: $("revision-note").value.trim(),
+      curriculum_ref_id: $("curriculum-ref-select").value ? Number($("curriculum-ref-select").value) : null,
+      subjects: state.subjects.filter((s) => s.subject_name && s.subject_name.trim()),
+    };
+  }
+
+  async function downloadExport(format, customPayload = null) {
+    try {
+      const payload = customPayload || buildCurrentPayload();
+      if (!customPayload && !payload.subjects.length) {
+        showToast("Add at least one subject with a name before exporting.");
+        return;
+      }
+      const res = await fetch(`/api/export/${format}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || "Export failed");
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const m = cd.match(/filename="([^"]+)"/);
+      const filename = m ? m[1] : `Hayagriva_Workload.${format}`;
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${filename}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function copyForGoogleSheets() {
+    const calc = computeLiveWorkload();
+    const branch = state.branches.find((b) => b.id === state.selectedBranchId);
+    const lines = [
+      ["Parul University — FET", "Parul's Hayagriva", `${branch ? branch.code : "FET"} - Sem ${state.selectedSemester}`].join("\t"),
+      ["Students", state.totalStudents, "Capacity/Div", state.divisionCapacity, "Total Divisions", calc.totalDivisions].join("\t"),
+      ["S.No", "Code", "Subject Name", "Theory Credits", "Lab Credits", "Lab Batches/Div", "Theory Hrs (1 Div)", "Lab Hrs (1 Div)", "Indiv Total (1 Div)", "Overall Theory", "Overall Lab", "Overall Total"].join("\t"),
+    ];
+    calc.rows.forEach((r) => {
+      lines.push([
+        r.sno,
+        r.subject_code,
+        r.subject_name,
+        fmt(r.theory_credits),
+        fmt(r.lab_credits),
+        r.lab_batches,
+        fmt(r.theory_hours_per_div),
+        fmt(r.lab_hours_per_div),
+        fmt(r.total_hours_per_div),
+        fmt(r.overall_theory_hours),
+        fmt(r.overall_lab_hours),
+        fmt(r.overall_total_hours),
+      ].join("\t"));
+    });
+    const t = calc.totals;
+    lines.push([
+      "", "", "GRAND TOTAL (PER WEEK)",
+      fmt(t.theoryCredits), fmt(t.labCredits), "-",
+      fmt(t.perDivTheory), fmt(t.perDivLab), fmt(t.perDivTotal),
+      fmt(t.overallTheory), fmt(t.overallLab), fmt(t.overallTotal),
+    ].join("\t"));
+
+    await navigator.clipboard.writeText(lines.join("\n"));
+    showToast("Copied table (TSV) — paste directly into Google Sheets!");
+  }
+
+  /* ---------------- Event Wiring ---------------- */
+  function wireEvents() {
+    document.querySelectorAll(".nav-link").forEach((btn) => {
+      btn.addEventListener("click", () => navigateTo(btn.dataset.nav));
+    });
+
+    $("home-brand-link").addEventListener("click", () => navigateTo("branches"));
+
+    document.querySelectorAll("[data-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => navigateTo(btn.dataset.jump));
+    });
+
+    // Backtrack buttons across all sub-pages
+    $("sem-page-back-btn").addEventListener("click", goBack);
+    $("sem-page-home-btn").addEventListener("click", () => navigateTo("branches"));
+    $("calc-back-btn").addEventListener("click", goBack);
+    $("calc-back-sems-btn").addEventListener("click", () => openBranchSemesters(state.selectedBranchId));
+    $("calc-back-branches-btn").addEventListener("click", () => navigateTo("branches"));
+    $("calc-crumb-branch-btn").addEventListener("click", () => openBranchSemesters(state.selectedBranchId));
+    $("tl-back-btn").addEventListener("click", goBack);
+    $("curr-back-btn").addEventListener("click", goBack);
+    $("ov-back-btn").addEventListener("click", goBack);
+
+    $("quick-sem-select").addEventListener("change", (e) => {
+      openCalculator(state.selectedBranchId, Number(e.target.value));
+    });
+
+    $("branch-search").addEventListener("input", renderBranchGrid);
+
+    document.querySelectorAll(".cat-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        state.selectedCategory = tab.dataset.cat;
+        document.querySelectorAll(".cat-tab").forEach((t) => {
+          t.classList.toggle("active", t === tab);
+        });
+        renderBranchGrid();
+      });
+    });
+
+    $("total-students").addEventListener("input", (e) => {
+      state.totalStudents = Number(e.target.value || 0);
+      markUnsaved();
+      renderCalculationOutputs();
+    });
+
+    $("division-capacity").addEventListener("input", (e) => {
+      state.divisionCapacity = Math.max(1, Number(e.target.value || 1));
+      markUnsaved();
+      renderCalculationOutputs();
+    });
+
+    ["timeline-label", "effective-date", "curriculum-ref-select", "revision-note"].forEach((id) => {
+      $(id).addEventListener("change", () => {
+        state.timelineLabel = $("timeline-label").value;
+        state.effectiveDate = $("effective-date").value;
+        state.curriculumRefId = $("curriculum-ref-select").value;
+        state.revisionNote = $("revision-note").value;
+        markUnsaved();
+      });
+    });
+
+    $("add-subject-btn").addEventListener("click", () => {
+      state.subjects.push({
+        subject_code: "",
+        subject_name: "",
+        theory_credits: 3,
+        lab_credits: 1,
+        lab_batches: 2,
+      });
+      markUnsaved();
+      renderSubjectsTable();
+    });
+
+    $("load-sample-btn").addEventListener("click", () => {
+      state.subjects = structuredClone(SAMPLE_SUBJECTS);
+      markUnsaved();
+      renderSubjectsTable();
+      showToast("Loaded 5-subject CSV sample.");
+    });
+
+    $("csv-import-input").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const csvText = await file.text();
+        const res = await api("/api/import-csv", {
+          method: "POST",
+          body: JSON.stringify({ csv_text: csvText }),
+        });
+        state.subjects = res.subjects;
+        markUnsaved();
+        renderSubjectsTable();
+        showToast(`Imported ${res.subjects.length} subjects from ${file.name}`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    $("save-snapshot-btn").addEventListener("click", async () => {
+      try {
+        const payload = buildCurrentPayload();
+        if (!payload.subjects.length) {
+          showToast("Please add at least one subject with a name.");
+          return;
+        }
+        const res = await api("/api/snapshots", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        markSaved(res.snapshot);
+        showToast(`Saved to timeline (Snapshot #${res.snapshot.id})`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("export-xlsx-btn").addEventListener("click", () => downloadExport("xlsx"));
+    $("export-pdf-btn").addEventListener("click", () => downloadExport("pdf"));
+    $("export-csv-btn").addEventListener("click", () => downloadExport("csv"));
+    $("print-pdf-btn").addEventListener("click", () => {
+      $("print-timestamp").textContent = `Generated: ${new Date().toLocaleString()}`;
+      window.print();
+    });
+    $("copy-sheets-btn").addEventListener("click", copyForGoogleSheets);
+
+    $("quick-upload-ref-btn").addEventListener("click", () => navigateTo("curriculum"));
+
+    // Curriculum Upload Form
+    $("curriculum-upload-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const file = $("ref-file").files?.[0];
+        let b64 = "";
+        if (file) {
+          b64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const resStr = String(reader.result || "");
+              const comma = resStr.indexOf(",");
+              resolve(comma >= 0 ? resStr.slice(comma + 1) : resStr);
+            };
+            reader.onerror = () => reject(new Error("Failed to read selected file."));
+            reader.readAsDataURL(file);
+          });
+        }
+
+        const res = await api("/api/curriculum", {
+          method: "POST",
+          body: JSON.stringify({
+            title: $("ref-title").value,
+            authority: $("ref-authority").value,
+            academic_year: $("ref-ay").value,
+            effective_date: $("ref-date").value,
+            branch_code: $("ref-branch").value,
+            semester_number: Number($("ref-semester").value || 0),
+            notes: $("ref-notes").value,
+            file_name: file ? file.name : "",
+            mime_type: file ? file.type || "application/octet-stream" : "",
+            content_base64: b64,
+          }),
+        });
+        e.target.reset();
+        $("ref-authority").value = "AICTE";
+        $("ref-ay").value = "2026-27";
+        $("ref-date").value = new Date().toISOString().slice(0, 10);
+        await loadCurriculumRefs();
+        state.curriculumRefId = String(res.reference.id);
+        $("curriculum-ref-select").value = state.curriculumRefId;
+        showToast("Curriculum reference saved.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    // Add / Delete Branch
+    $("open-add-branch-btn").addEventListener("click", () => $("branch-modal").classList.remove("hidden"));
+    $("close-branch-modal").addEventListener("click", () => $("branch-modal").classList.add("hidden"));
+    $("cancel-branch-modal").addEventListener("click", () => $("branch-modal").classList.add("hidden"));
+
+    $("add-branch-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api("/api/branches", {
+          method: "POST",
+          body: JSON.stringify({
+            code: $("new-branch-code").value,
+            name: $("new-branch-name").value,
+            programme_level: $("new-branch-level").value,
+            category: $("new-branch-category").value,
+            total_semesters: Number($("new-branch-sems").value || 8),
+            description: $("new-branch-desc").value,
+          }),
+        });
+        $("branch-modal").classList.add("hidden");
+        e.target.reset();
+        await loadBranches();
+        await openBranchSemesters(res.branch.id);
+        showToast(`Branch ${res.branch.code} added.`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("delete-branch-btn").addEventListener("click", async () => {
+      if (!state.selectedBranchId) return;
+      try {
+        await api(`/api/branches/${state.selectedBranchId}`, { method: "DELETE" });
+        state.selectedBranchId = null;
+        showToast("Custom branch deleted.");
+        navigateTo("branches", { recordHistory: false });
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    $("refresh-timeline-btn").addEventListener("click", loadTimeline);
+    $("timeline-branch-filter").addEventListener("change", loadTimeline);
+    $("timeline-sem-filter").addEventListener("change", loadTimeline);
+    $("refresh-overview-btn").addEventListener("click", loadOverview);
+
+    $("agent-status-pill").addEventListener("click", async () => {
+      const info = await api("/api/agent/status");
+      showToast(info.message);
+    });
+  }
+
+  const CAMPUS_PHOTO_QUEUE = [
+    "/assets/pu-fet-entrance.jpg",
+    "/assets/pu-lab.jpg",
+    "/assets/pu-panorama.jpg",
+    "/assets/pu-gate.jpg",
+    "/assets/pu-brick.jpg",
+    "/assets/pu-campus.jpg",
+    "/assets/pu-bhagat.jpg",
+    "/assets/pu-garden.jpg",
+    "/assets/pu-wepu.jpg",
+    "/assets/pu-sunset.jpg",
+    "/assets/pu-grounds.jpg",
+  ];
+
+  function initCampusQueue() {
+    const img0 = $("hero-photo-0");
+    const img1 = $("hero-photo-1");
+    const dotsWrap = $("gallery-dots");
+    const gallery = $("hero-gallery");
+    if (!img0 || !img1 || !dotsWrap) return;
+
+    let head = 0;
+    let paused = false;
+
+    dotsWrap.innerHTML = CAMPUS_PHOTO_QUEUE.map(
+      (_, idx) => `<span class="gallery-dot ${idx === 0 ? "active" : ""}"></span>`
+    ).join("");
+    const dots = Array.from(dotsWrap.querySelectorAll(".gallery-dot"));
+
+    function renderPair(animate = true) {
+      const first = CAMPUS_PHOTO_QUEUE[head % CAMPUS_PHOTO_QUEUE.length];
+      const second = CAMPUS_PHOTO_QUEUE[(head + 1) % CAMPUS_PHOTO_QUEUE.length];
+      if (animate) {
+        img0.classList.add("is-fading");
+        img1.classList.add("is-fading");
+        setTimeout(() => {
+          img0.src = first;
+          img1.src = second;
+          img0.classList.remove("is-fading");
+          img1.classList.remove("is-fading");
+        }, 180);
+      } else {
+        img0.src = first;
+        img1.src = second;
+      }
+      dots.forEach((d, idx) => d.classList.toggle("active", idx === head));
+    }
+
+    function step(delta) {
+      const n = CAMPUS_PHOTO_QUEUE.length;
+      head = (head + delta + n) % n;
+      renderPair(true);
+    }
+
+    $("gallery-prev-btn")?.addEventListener("click", () => step(-1));
+    $("gallery-next-btn")?.addEventListener("click", () => step(1));
+    gallery?.addEventListener("mouseenter", () => { paused = true; });
+    gallery?.addEventListener("mouseleave", () => { paused = false; });
+
+    renderPair(false);
+    setInterval(() => {
+      if (!paused && state.activePage === "branches") {
+        step(1);
+      }
+    }, 3800);
+  }
+
+  async function bootstrap() {
+    wireEvents();
+    initCampusQueue();
+    $("effective-date").value = state.effectiveDate;
+    $("ref-date").value = state.effectiveDate;
+    syncFormInputs();
+    renderSubjectsTable();
+    await Promise.all([loadBranches(), loadCurriculumRefs()]);
+  }
+
+  bootstrap().catch((err) => {
+    console.error(err);
+    showToast(`Initialization error: ${err.message}`);
+  });
+})();

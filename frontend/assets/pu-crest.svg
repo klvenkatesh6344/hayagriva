@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 132" role="img" aria-label="Parul University Crest">
+  <defs>
+    <linearGradient id="puGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4A64A"/>
+      <stop offset="50%" stop-color="#B6862C"/>
+      <stop offset="100%" stop-color="#8F6314"/>
+    </linearGradient>
+    <linearGradient id="puMaroon" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#8B1E24"/>
+      <stop offset="100%" stop-color="#5E1116"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer Shield -->
+  <path d="M12 14 H108 V66 C108 98 60 120 60 120 C60 120 12 98 12 66 Z" fill="url(#puMaroon)" stroke="url(#puGold)" stroke-width="4"/>
+  <!-- Inner Shield Border -->
+  <path d="M20 22 H100 V65 C100 91 60 110 60 110 C60 110 20 91 20 65 Z" fill="none" stroke="url(#puGold)" stroke-width="1.5" opacity="0.85"/>
+  <!-- Open Book & Torch Symbolizing Academic Excellence -->
+  <path d="M60 32 L64 42 L60 46 L56 42 Z" fill="url(#puGold)"/>
+  <circle cx="60" cy="28" r="3" fill="#F5D78E"/>
+  <path d="M32 54 Q46 48 60 56 Q74 48 88 54 L88 70 Q74 64 60 72 Q46 64 32 70 Z" fill="#FAF8F4" stroke="url(#puGold)" stroke-width="1.5"/>
+  <line x1="60" y1="56" x2="60" y2="72" stroke="#8B1E24" stroke-width="1.5"/>
+  <!-- PU Monogram -->
+  <text x="60" y="92" text-anchor="middle" font-family="Georgia, Times New Roman, serif" font-size="18" font-weight="bold" fill="#F5D78E" letter-spacing="2">PU</text>
+  <!-- NAAC A++ Ribbon -->
+  <rect x="24" y="4" width="72" height="15" rx="3" fill="#1B2432" stroke="url(#puGold)" stroke-width="1.5"/>
+  <text x="60" y="14.5" text-anchor="middle" font-family="Georgia, serif" font-size="8.5" font-weight="bold" fill="#F5D78E" letter-spacing="1">NAAC A++</text>
+</svg>

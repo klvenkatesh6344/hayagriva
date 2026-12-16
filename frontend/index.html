@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Parul’s Hayagriva — Parul University FET Workload Portal</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Official University Header Banner -->
+  <header class="site-header no-print">
+    <div class="header-top-strip">
+      <div class="container header-top-inner">
+        <span>Parul University &bull; Vadodara, Gujarat &bull; NAAC A++ Accredited</span>
+        <button id="agent-status-pill" class="agent-badge" type="button" title="Future AI Agent integration status">
+          <span class="agent-dot"></span>
+          <span>AI Agent: Standby</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="header-banner">
+      <div class="container banner-inner">
+        <div class="university-brand" id="home-brand-link" role="button" tabindex="0">
+          <img src="/assets/pu-logo.jpg" onerror="this.onerror=null;this.src='/assets/pu-logo.svg';" alt="Parul University NAAC A++ Official Logo" class="pu-logo">
+          <div class="brand-copy">
+            <div class="university-name">Parul University</div>
+            <div class="faculty-name">Faculty of Engineering and Technology (FET)</div>
+            <div class="naac-inline">Academic Workload & Resources Management System [AWRMS]</div>
+          </div>
+        </div>
+
+        <div class="hayagriva-mark">
+          <div class="app-title">Parul's Hayagriva</div>
+          <div class="app-tagline">Calculations for Great Academic Experience</div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="primary-nav" aria-label="Portal Navigation">
+      <div class="container nav-inner">
+        <button class="nav-link active" data-nav="branches" type="button">FET Branches</button>
+        <button class="nav-link" data-nav="timeline" type="button">Calculation Timeline</button>
+        <button class="nav-link" data-nav="curriculum" type="button">Curriculum References</button>
+        <button class="nav-link" data-nav="overview" type="button">FET Overview</button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- PAGE 1: BRANCH SELECTION DIRECTORY -->
+  <main id="page-branches" class="page-section active">
+    <div class="container">
+      <!-- University Campus Hero Banner -->
+      <section class="campus-hero no-print">
+        <div class="hero-content">
+          <div class="eyebrow">ACADEMIC WORKLOAD PLANNING PORTAL</div>
+          <h1>Faculty of Engineering &amp; Technology</h1>
+          <p>
+            Select an engineering department below to configure semester student intake, compute division counts,
+            calculate weekly theory and laboratory teaching hours, and archive calculations against statutory curriculum references.
+          </p>
+          <div class="hero-stats" id="hero-stats-strip">
+            <div class="hero-stat">
+              <strong id="hero-branch-count" class="mono">13</strong>
+              <span>FET Branches</span>
+            </div>
+            <div class="hero-stat">
+              <strong class="mono">1 Hr / Cr</strong>
+              <span>Theory Rule</span>
+            </div>
+            <div class="hero-stat">
+              <strong class="mono">2 Hrs / Cr / Batch</strong>
+              <span>Laboratory Rule</span>
+            </div>
+          </div>
+        </div>
+        <div class="hero-gallery-wrap">
+          <div class="hero-gallery" id="hero-gallery">
+            <div class="hero-photo">
+              <img id="hero-photo-0" src="/assets/pu-fet-entrance.jpg" alt="Parul University campus">
+            </div>
+            <div class="hero-photo">
+              <img id="hero-photo-1" src="/assets/pu-lab.jpg" alt="Parul University campus">
+            </div>
+          </div>
+          <div class="gallery-controls">
+            <button id="gallery-prev-btn" class="gallery-nav-btn" type="button" aria-label="Previous campus images">&lsaquo;</button>
+            <div id="gallery-dots" class="gallery-dots" aria-hidden="true"></div>
+            <button id="gallery-next-btn" class="gallery-nav-btn" type="button" aria-label="Next campus images">&rsaquo;</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Branch Directory Controls -->
+      <section class="card directory-card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">STEP 1 OF 3</div>
+            <h2>Select Engineering Branch</h2>
+            <p class="muted">Choose a branch under Faculty of Engineering and Technology to view its semesters.</p>
+          </div>
+          <div class="directory-actions">
+            <input id="branch-search" class="search-input" type="search" placeholder="Search branch code or name..." autocomplete="off">
+            <button id="open-add-branch-btn" class="btn btn-primary" type="button">+ Add Custom Branch</button>
+          </div>
+        </div>
+
+        <div id="branch-category-tabs" class="category-tabs" role="tablist" aria-label="Department Categories">
+          <button class="cat-tab active" data-cat="ALL" type="button">All Branches</button>
+          <button class="cat-tab" data-cat="Computing & AI" type="button">Computing &amp; AI</button>
+          <button class="cat-tab" data-cat="Core & Mechanical" type="button">Core &amp; Mechanical</button>
+          <button class="cat-tab" data-cat="Electrical & Electronics" type="button">Electrical &amp; Electronics</button>
+          <button class="cat-tab" data-cat="Infrastructure & BioTech" type="button">Infrastructure &amp; BioTech</button>
+        </div>
+
+        <div id="branch-card-grid" class="branch-grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- PAGE 2: SEMESTER MENU FOR SELECTED BRANCH -->
+  <main id="page-semesters" class="page-section">
+    <div class="container">
+      <div class="backtrack-bar no-print">
+        <div class="backtrack-buttons">
+          <button class="btn btn-outline btn-sm" id="sem-page-back-btn" type="button">&larr; Back</button>
+          <button class="btn btn-ghost btn-sm" id="sem-page-home-btn" type="button">&larr; All FET Branches</button>
+        </div>
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+          <button type="button" class="crumb-link" data-jump="branches">FET Branches</button>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current" id="sem-crumb-branch">Branch</span>
+        </nav>
+      </div>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">STEP 2 OF 3 &bull; FACULTY OF ENGINEERING AND TECHNOLOGY</div>
+            <h1 id="sem-page-branch-title" class="page-title">Branch Name</h1>
+            <p id="sem-page-branch-desc" class="muted"></p>
+          </div>
+          <div class="section-head-actions">
+            <button id="delete-branch-btn" class="btn btn-danger-outline btn-sm hidden" type="button">Delete Custom Branch</button>
+          </div>
+        </div>
+
+        <div id="semester-card-grid" class="semester-grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- PAGE 3: FULL-WIDTH WORKLOAD CALCULATOR -->
+  <main id="page-calculator" class="page-section">
+    <div class="container">
+      <!-- Backtrack & Breadcrumb Bar -->
+      <div class="backtrack-bar no-print">
+        <div class="backtrack-buttons">
+          <button class="btn btn-outline btn-sm" id="calc-back-btn" type="button">&larr; Back</button>
+          <button class="btn btn-ghost btn-sm" id="calc-back-sems-btn" type="button">&larr; Semester Menu</button>
+          <button class="btn btn-ghost btn-sm" id="calc-back-branches-btn" type="button">&larr; All Branches</button>
+        </div>
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+          <button type="button" class="crumb-link" data-jump="branches">FET Branches</button>
+          <span class="crumb-sep">/</span>
+          <button type="button" class="crumb-link" id="calc-crumb-branch-btn">Branch</button>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-current" id="calc-crumb-sem">Semester 1</span>
+        </nav>
+      </div>
+
+      <!-- Official Print Letterhead (shown when printing via Browser Print) -->
+      <div class="print-letterhead only-print">
+        <div class="print-lh-left">
+          <img src="/assets/pu-logo.jpg" onerror="this.onerror=null;this.src='/assets/pu-logo.svg';" alt="Parul University Logo" class="print-logo">
+          <div>
+            <div class="print-uni">PARUL UNIVERSITY &mdash; FACULTY OF ENGINEERING AND TECHNOLOGY</div>
+            <div class="print-app">Parul’s Hayagriva &bull; Weekly Teaching Hours Workload Report</div>
+            <div class="print-tag">Calculations for Great Academic Experience</div>
+          </div>
+        </div>
+        <div class="print-lh-right" id="print-timestamp"></div>
+      </div>
+
+      <!-- Context Banner & Quick Semester Switch -->
+      <section class="card calc-context-card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow" id="calc-faculty-eyebrow">FACULTY OF ENGINEERING AND TECHNOLOGY</div>
+            <h1 id="calc-heading" class="page-title">Branch &mdash; Semester 1</h1>
+            <p id="calc-subheading" class="muted"></p>
+          </div>
+          <div class="calc-status-group no-print">
+            <span id="snapshot-badge" class="status-badge draft">Unsaved Draft</span>
+            <label class="inline-sem-switch">
+              <span>Switch Sem:</span>
+              <select id="quick-sem-select"></select>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 3A: Cohort, Divisions & Timeline Metadata -->
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">COHORT &amp; DIVISION ALLOCATION</div>
+            <h2>Student Intake, Divisions &amp; Curriculum Link</h2>
+          </div>
+          <div class="division-summary-box">
+            <div class="eyebrow">TOTAL DIVISIONS</div>
+            <div class="division-number mono" id="total-divisions-display">0</div>
+            <div class="division-sub mono" id="division-breakdown-display">Enter enrollment &amp; capacity</div>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>Students Enrolled (in Semester)</span>
+            <input id="total-students" type="number" min="0" step="1" value="3000">
+          </label>
+          <label class="field">
+            <span>Capacity per Division</span>
+            <input id="division-capacity" type="number" min="1" step="1" value="75">
+          </label>
+          <label class="field">
+            <span>Academic Timeline / Term</span>
+            <input id="timeline-label" type="text" placeholder="e.g. AY 2026-27 • Odd Term">
+          </label>
+          <label class="field">
+            <span>Effective Date</span>
+            <input id="effective-date" type="date">
+          </label>
+          <label class="field field-span-2">
+            <span>Linked Government / Statutory Curriculum Reference</span>
+            <div class="inline-control">
+              <select id="curriculum-ref-select">
+                <option value="">None linked</option>
+              </select>
+              <button id="quick-upload-ref-btn" class="btn btn-outline btn-sm no-print" type="button">+ Upload Ref</button>
+            </div>
+          </label>
+          <label class="field field-span-2">
+            <span>Revision Note (Timeline Audit)</span>
+            <input id="revision-note" type="text" placeholder="e.g. Initial intake per AICTE 2026 model curriculum">
+          </label>
+        </div>
+      </section>
+
+      <!-- Step 3B: Subject Weekly Teaching Hours Matrix -->
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">WEEKLY TEACHING WORKLOAD MATRIX</div>
+            <h2>Subjects, Credits &amp; Weekly Teaching Hours</h2>
+            <p class="muted small">
+              Rules: <strong>1 Theory Credit = 1 Teaching Hour/Week/Division</strong> &bull;
+              <strong>1 Lab Credit = 2 Teaching Hours/Week/Batch</strong> &bull;
+              <strong>Overall Hours = Per-Division Hours &times; Total Divisions</strong>
+            </p>
+          </div>
+          <div class="table-actions no-print">
+            <button id="load-sample-btn" class="btn btn-outline btn-sm" type="button">Load CSV Sample</button>
+            <label class="btn btn-outline btn-sm file-trigger">
+              Import CSV
+              <input id="csv-import-input" type="file" accept=".csv,text/csv" hidden>
+            </label>
+            <button id="add-subject-btn" class="btn btn-primary btn-sm" type="button">+ Add Subject</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table" id="workload-table">
+            <thead>
+              <tr>
+                <th class="num">S.No</th>
+                <th>Code</th>
+                <th>Subject Name</th>
+                <th class="num">Theory Credits</th>
+                <th class="num">Lab Credits</th>
+                <th class="num">Lab Batches / Div</th>
+                <th class="num">Theory Hrs (1 Div)</th>
+                <th class="num">Lab Hrs (1 Div)</th>
+                <th class="num">Indiv. Total (1 Div)</th>
+                <th class="num">Overall Theory (All Divs)</th>
+                <th class="num">Overall Lab (All Divs)</th>
+                <th class="num col-emphasis">Overall Total (All Divs)</th>
+                <th class="no-print"></th>
+              </tr>
+            </thead>
+            <tbody id="subjects-tbody"></tbody>
+            <tfoot id="subjects-tfoot"></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <!-- Summary Metrics -->
+      <section class="kpi-row">
+        <div class="kpi-box">
+          <div class="eyebrow">PER-DIVISION THEORY</div>
+          <div class="kpi-value mono" id="kpi-per-div-theory">0</div>
+          <div class="muted small">hours / week / division</div>
+        </div>
+        <div class="kpi-box">
+          <div class="eyebrow">PER-DIVISION LAB</div>
+          <div class="kpi-value mono" id="kpi-per-div-lab">0</div>
+          <div class="muted small">hours / week / division</div>
+        </div>
+        <div class="kpi-box">
+          <div class="eyebrow">OVERALL THEORY + LAB</div>
+          <div class="kpi-value mono"><span id="kpi-overall-theory">0</span> + <span id="kpi-overall-lab">0</span></div>
+          <div class="muted small">hours / week across all divisions</div>
+        </div>
+        <div class="kpi-box kpi-box-primary">
+          <div class="eyebrow">GRAND OVERALL WORKLOAD</div>
+          <div class="kpi-value mono" id="kpi-overall-total">0</div>
+          <div class="muted small">total teaching hours / week</div>
+        </div>
+      </section>
+
+      <!-- Save & Export Actions -->
+      <section class="card action-toolbar no-print">
+        <div class="toolbar-group">
+          <button id="save-snapshot-btn" class="btn btn-primary" type="button">Save Calculation to Timeline</button>
+        </div>
+        <div class="toolbar-group">
+          <button id="export-xlsx-btn" class="btn btn-secondary" type="button">Export Excel (.xlsx)</button>
+          <button id="export-pdf-btn" class="btn btn-secondary" type="button">Download PDF (.pdf)</button>
+          <button id="print-pdf-btn" class="btn btn-outline" type="button">Print / Save PDF</button>
+          <button id="export-csv-btn" class="btn btn-outline" type="button">Export CSV</button>
+          <button id="copy-sheets-btn" class="btn btn-outline" type="button">Copy for Google Sheets</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- PAGE 4: TIMELINE & HISTORY -->
+  <main id="page-timeline" class="page-section">
+    <div class="container">
+      <div class="backtrack-bar no-print">
+        <div class="backtrack-buttons">
+          <button class="btn btn-outline btn-sm" id="tl-back-btn" type="button">&larr; Back</button>
+          <button class="btn btn-ghost btn-sm" data-jump="branches" type="button">&larr; FET Branches</button>
+        </div>
+        <div class="breadcrumbs"><span class="crumb-current">Calculation Timeline</span></div>
+      </div>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">INSTITUTIONAL AUDIT TRAIL</div>
+            <h2>Workload Calculation Timeline</h2>
+            <p class="muted">Chronological archive of semester teaching-hour calculations and linked statutory curriculum references.</p>
+          </div>
+          <div class="filter-bar">
+            <select id="timeline-branch-filter">
+              <option value="">All FET Branches</option>
+            </select>
+            <select id="timeline-sem-filter">
+              <option value="">All Semesters</option>
+            </select>
+            <button id="refresh-timeline-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="timeline-list" class="record-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- PAGE 5: CURRICULUM REFERENCES -->
+  <main id="page-curriculum" class="page-section">
+    <div class="container">
+      <div class="backtrack-bar no-print">
+        <div class="backtrack-buttons">
+          <button class="btn btn-outline btn-sm" id="curr-back-btn" type="button">&larr; Back</button>
+          <button class="btn btn-ghost btn-sm" data-jump="branches" type="button">&larr; FET Branches</button>
+        </div>
+        <div class="breadcrumbs"><span class="crumb-current">Government &amp; Academic Curriculum References</span></div>
+      </div>
+
+      <div class="two-col-layout">
+        <section class="card">
+          <div class="eyebrow">UPLOAD CURRICULUM MANDATE</div>
+          <h2>Add Curriculum Reference</h2>
+          <p class="muted small">Archive AICTE, UGC, NEP-2020, GTU, or Board of Studies curriculum files for audit and reference.</p>
+
+          <form id="curriculum-upload-form" class="stack-form">
+            <label class="field">
+              <span>Reference Title *</span>
+              <input id="ref-title" type="text" required placeholder="e.g. AICTE Model Curriculum B.Tech CSE 2026">
+            </label>
+            <div class="two-fields">
+              <label class="field">
+                <span>Issuing Authority *</span>
+                <input id="ref-authority" type="text" required value="AICTE">
+              </label>
+              <label class="field">
+                <span>Academic Year</span>
+                <input id="ref-ay" type="text" value="2026-27">
+              </label>
+            </div>
+            <div class="two-fields">
+              <label class="field">
+                <span>Effective Date</span>
+                <input id="ref-date" type="date">
+              </label>
+              <label class="field">
+                <span>Applicable Branch</span>
+                <select id="ref-branch">
+                  <option value="ALL">All FET Branches</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>Applicable Semester (0 = All Semesters)</span>
+              <input id="ref-semester" type="number" min="0" max="12" value="0">
+            </label>
+            <label class="field">
+              <span>Document File (PDF, CSV, XLSX, DOCX, TXT, Image)</span>
+              <input id="ref-file" type="file" accept=".pdf,.csv,.xlsx,.xls,.doc,.docx,.txt,.png,.jpg,.jpeg">
+            </label>
+            <label class="field">
+              <span>Notes / Policy Summary</span>
+              <textarea id="ref-notes" rows="3" placeholder="Credit structure notes or statutory circular details..."></textarea>
+            </label>
+            <button class="btn btn-primary" type="submit">Save Curriculum Reference</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <div class="eyebrow">STORED ARCHIVE</div>
+          <h2>Uploaded Curriculum References</h2>
+          <div id="curriculum-list" class="record-list" style="margin-top: 14px;"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- PAGE 6: FET OVERVIEW -->
+  <main id="page-overview" class="page-section">
+    <div class="container">
+      <div class="backtrack-bar no-print">
+        <div class="backtrack-buttons">
+          <button class="btn btn-outline btn-sm" id="ov-back-btn" type="button">&larr; Back</button>
+          <button class="btn btn-ghost btn-sm" data-jump="branches" type="button">&larr; FET Branches</button>
+        </div>
+        <div class="breadcrumbs"><span class="crumb-current">FET Institution-Wide Overview</span></div>
+      </div>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">FACULTY OF ENGINEERING AND TECHNOLOGY</div>
+            <h2>FET Institution-Wide Workload Summary</h2>
+            <p class="muted">Aggregated across the latest saved calculation snapshot of each branch and semester.</p>
+          </div>
+          <button id="refresh-overview-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+        </div>
+
+        <div class="kpi-row" id="overview-kpis"></div>
+
+        <div class="table-wrap" style="margin-top: 18px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Branch</th>
+                <th class="num">Sem</th>
+                <th>Timeline</th>
+                <th>Curriculum Ref</th>
+                <th class="num">Students</th>
+                <th class="num">Divisions</th>
+                <th class="num">Per-Div Hrs</th>
+                <th class="num">Overall Theory</th>
+                <th class="num">Overall Lab</th>
+                <th class="num col-emphasis">Overall Hrs/Wk</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="overview-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Official Footer -->
+  <footer class="site-footer no-print">
+    <div class="container footer-inner">
+      <span><strong>Parul’s Hayagriva</strong> &bull; Faculty of Engineering and Technology, Parul University</span>
+      <span>Calculations for Great Academic Experience</span>
+    </div>
+  </footer>
+
+  <!-- Add Custom Branch Modal -->
+  <div id="branch-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="branch-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="branch-modal-title">Add Custom FET Branch</h3>
+        <button id="close-branch-modal" class="btn btn-ghost btn-sm" type="button">&times;</button>
+      </div>
+      <form id="add-branch-form" class="stack-form">
+        <label class="field">
+          <span>Branch Code *</span>
+          <input id="new-branch-code" type="text" required maxlength="16" placeholder="e.g. VLSI">
+        </label>
+        <label class="field">
+          <span>Branch Name *</span>
+          <input id="new-branch-name" type="text" required placeholder="e.g. ECE (VLSI Design & Technology)">
+        </label>
+        <div class="two-fields">
+          <label class="field">
+            <span>Programme Level</span>
+            <select id="new-branch-level">
+              <option value="B.Tech">B.Tech (UG)</option>
+              <option value="M.Tech">M.Tech (PG)</option>
+              <option value="Diploma">Diploma (D.E.)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Total Semesters</span>
+            <input id="new-branch-sems" type="number" min="1" max="12" value="8">
+          </label>
+        </div>
+        <label class="field">
+          <span>Department Category</span>
+          <select id="new-branch-category">
+            <option value="Computing & AI">Computing &amp; AI</option>
+            <option value="Core & Mechanical">Core &amp; Mechanical</option>
+            <option value="Electrical & Electronics">Electrical &amp; Electronics</option>
+            <option value="Infrastructure & BioTech">Infrastructure &amp; BioTech</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Description</span>
+          <input id="new-branch-desc" type="text" placeholder="Short academic focus">
+        </label>
+        <div class="modal-actions">
+          <button id="cancel-branch-modal" class="btn btn-outline" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Create Branch</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
