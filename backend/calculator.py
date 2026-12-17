@@ -82,7 +82,7 @@ def calculate_subject_workload(
     lab_batches = int(_clean_num(subject.get("lab_batches", 0), 0, allow_float=False))
 
     theory_hours_per_div = _clean_num(theory_credits * 1, 0.0, allow_float=True)
-    lab_hours_per_div = _clean_num(lab_credits * 2 * lab_batches, 0.0, allow_float=True)
+    lab_hours_per_div = _clean_num(lab_credits * 1 * lab_batches, 0.0, allow_float=True)
     total_hours_per_div = _clean_num(
         theory_hours_per_div + lab_hours_per_div, 0.0, allow_float=True
     )
