@@ -16,7 +16,13 @@ from urllib.parse import parse_qs, urlparse
 from .agent_bridge import AgentBridge
 from .calculator import calculate_semester_workload, parse_subjects_csv
 from .database import HayagrivaDatabase
-from .exporters import export_csv, export_pdf, export_xlsx
+from .exporters import (
+    export_csv,
+    export_faculty_pdf,
+    export_faculty_xlsx,
+    export_pdf,
+    export_xlsx,
+)
 
 MAX_JSON_BODY = 32 * 1024 * 1024  # 32 MB (supports base64 curriculum uploads)
 
@@ -138,7 +144,40 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                     return
 
                 if path == "/api/overview":
-                    self._send_json(HTTPStatus.OK, ctx.db.get_fet_overview())
+                    term_filter = qs.get("term", [None])[0]
+                    self._send_json(HTTPStatus.OK, ctx.db.get_fet_overview(term_filter))
+                    return
+
+                if path == "/api/faculty":
+                    b_id = int(qs["branch_id"][0]) if "branch_id" in qs and qs["branch_id"][0] else None
+                    self._send_json(HTTPStatus.OK, {"faculty": ctx.db.list_faculty(b_id)})
+                    return
+
+                if path in ("/api/faculty/export/xlsx", "/api/faculty/export/pdf"):
+                    if "branch_id" not in qs or not qs["branch_id"][0]:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "branch_id query parameter is required."})
+                        return
+                    b_id = int(qs["branch_id"][0])
+                    branch = ctx.db.get_branch(b_id)
+                    if not branch:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Department branch not found."})
+                        return
+                    members = ctx.db.list_faculty(b_id)
+                    stem = f"Hayagriva_{branch['code']}_Faculty_Meta"
+                    if path.endswith("/xlsx"):
+                        self._send_bytes(
+                            HTTPStatus.OK,
+                            export_faculty_xlsx(branch, members),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            f"{stem}.xlsx",
+                        )
+                    else:
+                        self._send_bytes(
+                            HTTPStatus.OK,
+                            export_faculty_pdf(branch, members),
+                            "application/pdf",
+                            f"{stem}.pdf",
+                        )
                     return
 
                 if path == "/api/snapshots":
@@ -235,6 +274,11 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                         total_students=int(data.get("total_students", 0)),
                         division_capacity=int(data.get("division_capacity", 60)),
                         subjects=list(data.get("subjects") or []),
+                        min_new_division_students=(
+                            int(data["min_new_division_students"])
+                            if data.get("min_new_division_students") not in (None, "", 0)
+                            else None
+                        ),
                     )
                     self._send_json(HTTPStatus.OK, result)
                     return
@@ -260,8 +304,25 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                             if data.get("curriculum_ref_id")
                             else None
                         ),
+                        min_new_division_students=(
+                            int(data["min_new_division_students"])
+                            if data.get("min_new_division_students") not in (None, "", 0)
+                            else None
+                        ),
                     )
                     self._send_json(HTTPStatus.CREATED, {"snapshot": saved})
+                    return
+
+                if path == "/api/faculty":
+                    created_fac = ctx.db.create_faculty(
+                        branch_id=int(data["branch_id"]),
+                        designation=str(data.get("designation", "")),
+                        name=str(data.get("name", "")),
+                        mis_id=str(data.get("mis_id", "")),
+                        workload_hours=float(data.get("workload_hours", 0) or 0),
+                        remarks=str(data.get("remarks", "")),
+                    )
+                    self._send_json(HTTPStatus.CREATED, {"member": created_fac})
                     return
 
                 if path == "/api/curriculum":
@@ -317,6 +378,31 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
             except Exception as exc:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
+        def do_PUT(self) -> None:  # noqa: N802
+            path = urlparse(self.path).path
+            try:
+                data = self._read_json_body()
+                m_fac = re.fullmatch(r"/api/faculty/(\d+)", path)
+                if m_fac:
+                    updated = ctx.db.update_faculty(
+                        faculty_id=int(m_fac.group(1)),
+                        designation=str(data.get("designation", "")),
+                        name=str(data.get("name", "")),
+                        mis_id=str(data.get("mis_id", "")),
+                        workload_hours=float(data.get("workload_hours", 0) or 0),
+                        remarks=str(data.get("remarks", "")),
+                    )
+                    if not updated:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Faculty member not found."})
+                        return
+                    self._send_json(HTTPStatus.OK, {"member": updated})
+                    return
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API endpoint."})
+            except (KeyError, ValueError, TypeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+
         def do_DELETE(self) -> None:  # noqa: N802
             path = urlparse(self.path).path
             try:
@@ -347,6 +433,15 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.OK, {"deleted": True})
                     return
 
+                m_fac = re.fullmatch(r"/api/faculty/(\d+)", path)
+                if m_fac:
+                    deleted = ctx.db.delete_faculty(int(m_fac.group(1)))
+                    if not deleted:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Faculty member not found."})
+                        return
+                    self._send_json(HTTPStatus.OK, {"deleted": True})
+                    return
+
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API endpoint."})
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -366,6 +461,11 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                 total_students=int(data.get("total_students", 0)),
                 division_capacity=int(data.get("division_capacity", 60)),
                 subjects=list(data.get("subjects") or []),
+                min_new_division_students=(
+                    int(data["min_new_division_students"])
+                    if data.get("min_new_division_students") not in (None, "", 0)
+                    else None
+                ),
             )
             ref_id = data.get("curriculum_ref_id")
             ref = ctx.db.get_curriculum_ref(int(ref_id)) if ref_id else None

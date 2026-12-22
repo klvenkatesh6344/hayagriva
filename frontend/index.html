@@ -42,6 +42,7 @@
         <button class="nav-link active" data-nav="branches" type="button">FET Branches</button>
         <button class="nav-link" data-nav="timeline" type="button">Calculation Timeline</button>
         <button class="nav-link" data-nav="curriculum" type="button">Curriculum References</button>
+        <button class="nav-link" data-nav="faculty" type="button">Faculty Meta</button>
         <button class="nav-link" data-nav="overview" type="button">FET Overview</button>
       </div>
     </nav>
@@ -191,6 +192,7 @@
             <p id="calc-subheading" class="muted"></p>
           </div>
           <div class="calc-status-group no-print">
+            <span id="calc-term-badge" class="term-badge odd">Odd Term</span>
             <span id="snapshot-badge" class="status-badge draft">Unsaved Draft</span>
             <label class="inline-sem-switch">
               <span>Switch Sem:</span>
@@ -224,6 +226,10 @@
             <input id="division-capacity" type="number" min="1" step="1" value="75">
           </label>
           <label class="field">
+            <span>Min Students for Extra Div <small class="muted">(0 = 50% Auto)</small></span>
+            <input id="min-new-div" type="number" min="0" step="1" value="0" placeholder="0 = Auto (50%)">
+          </label>
+          <label class="field">
             <span>Academic Timeline / Term</span>
             <input id="timeline-label" type="text" placeholder="e.g. AY 2026-27 • Odd Term">
           </label>
@@ -231,13 +237,13 @@
             <span>Effective Date</span>
             <input id="effective-date" type="date">
           </label>
-          <label class="field field-span-2">
-            <span>Linked Government / Statutory Curriculum Reference</span>
+          <label class="field">
+            <span>Linked Govt. Curriculum Reference</span>
             <div class="inline-control">
               <select id="curriculum-ref-select">
                 <option value="">None linked</option>
               </select>
-              <button id="quick-upload-ref-btn" class="btn btn-outline btn-sm no-print" type="button">+ Upload Ref</button>
+              <button id="quick-upload-ref-btn" class="btn btn-outline btn-sm no-print" type="button">+ Upload</button>
             </div>
           </label>
           <label class="field field-span-2">
@@ -436,7 +442,43 @@
     </div>
   </main>
 
-  <!-- PAGE 6: FET OVERVIEW -->
+  <!-- PAGE 6: FACULTY META (DEPARTMENT-WISE FACULTY ROSTER) -->
+  <main id="page-faculty" class="page-section">
+    <div class="container">
+      <div class="backtrack-bar no-print">
+        <div class="backtrack-buttons">
+          <button class="btn btn-outline btn-sm" id="fac-back-btn" type="button">&larr; Back</button>
+          <button class="btn btn-ghost btn-sm" data-jump="branches" type="button">&larr; FET Branches</button>
+        </div>
+        <div class="breadcrumbs"><span class="crumb-current">Faculty Meta &bull; Department Faculty Roster</span></div>
+      </div>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">FACULTY OF ENGINEERING AND TECHNOLOGY</div>
+            <h2>Department Faculty Meta &amp; Workload Capacity</h2>
+            <p class="muted">Manage Professors, Associate Professors, Assistant Professors, and Technical Trainers per department.</p>
+          </div>
+          <div class="directory-actions">
+            <input id="faculty-dept-search" class="search-input" type="search" placeholder="Filter department or faculty..." autocomplete="off">
+          </div>
+        </div>
+
+        <div id="faculty-category-tabs" class="category-tabs" role="tablist" aria-label="Faculty Department Categories">
+          <button class="cat-tab fac-cat-tab active" data-fac-cat="ALL" type="button">All Departments</button>
+          <button class="cat-tab fac-cat-tab" data-fac-cat="Computing & AI" type="button">Computing &amp; AI</button>
+          <button class="cat-tab fac-cat-tab" data-fac-cat="Core & Mechanical" type="button">Core &amp; Mechanical</button>
+          <button class="cat-tab fac-cat-tab" data-fac-cat="Electrical & Electronics" type="button">Electrical &amp; Electronics</button>
+          <button class="cat-tab fac-cat-tab" data-fac-cat="Infrastructure & BioTech" type="button">Infrastructure &amp; BioTech</button>
+        </div>
+
+        <div id="faculty-dept-grid" class="faculty-dept-grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- PAGE 7: FET OVERVIEW -->
   <main id="page-overview" class="page-section">
     <div class="container">
       <div class="backtrack-bar no-print">
@@ -452,9 +494,15 @@
           <div>
             <div class="eyebrow">FACULTY OF ENGINEERING AND TECHNOLOGY</div>
             <h2>FET Institution-Wide Workload Summary</h2>
-            <p class="muted">Aggregated across the latest saved calculation snapshot of each branch and semester.</p>
+            <p class="muted" id="overview-term-subtitle">Showing grand metrics for Odd Term semesters (Sem 1, 3, 5, 7).</p>
           </div>
-          <button id="refresh-overview-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+          <div class="overview-controls">
+            <div class="term-toggle" role="group" aria-label="Select Academic Term">
+              <button class="term-toggle-btn active" data-ov-term="Odd Term" type="button">Odd Term (Sem 1, 3, 5, 7)</button>
+              <button class="term-toggle-btn" data-ov-term="Even Term" type="button">Even Term (Sem 2, 4, 6, 8)</button>
+            </div>
+            <button id="refresh-overview-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+          </div>
         </div>
 
         <div class="kpi-row" id="overview-kpis"></div>

@@ -10,6 +10,8 @@ from datetime import datetime
 from typing import Any
 from xml.sax.saxutils import escape
 
+from .calculator import calculate_divisions, get_semester_term
+
 
 def _fmt_num(value: Any) -> str:
     num = float(value or 0)
@@ -22,6 +24,7 @@ def _build_export_context(payload: dict[str, Any]) -> dict[str, Any]:
     branch_name = str(payload.get("branch_name") or "Branch").strip()
     faculty_name = str(payload.get("faculty_name") or "FACULTY OF ENGINEERING AND TECHNOLOGY").strip()
     semester_number = int(payload.get("semester_number") or 1)
+    term_type = str(payload.get("term_type") or get_semester_term(semester_number)).strip()
     timeline_label = str(payload.get("timeline_label") or "Current Draft").strip()
     effective_date = str(payload.get("effective_date") or "").strip()
     curriculum_title = str(payload.get("curriculum_title") or "None linked").strip()
@@ -31,20 +34,14 @@ def _build_export_context(payload: dict[str, Any]) -> dict[str, Any]:
     div_info = payload.get("division_info") or {}
     total_students = int(payload.get("total_students", div_info.get("total_students", 0)))
     division_capacity = max(1, int(payload.get("division_capacity", div_info.get("division_capacity", 60))))
-    total_divisions = int(payload.get("total_divisions", div_info.get("total_divisions", 0)))
-    distribution_summary = str(div_info.get("distribution_summary") or "").strip()
-    if not distribution_summary:
-        if total_students <= 0:
-            distribution_summary = "0 students enrolled"
-        else:
-            full_d = total_students // division_capacity
-            rem_s = total_students % division_capacity
-            if rem_s == 0:
-                distribution_summary = f"{total_divisions} divisions x {division_capacity} students"
-            else:
-                distribution_summary = (
-                    f"{total_divisions} divisions ({full_d} x {division_capacity} + 1 x {rem_s})"
-                )
+    min_new_div = payload.get("min_new_division_students", div_info.get("min_new_division_students"))
+    calc_div = calculate_divisions(
+        total_students,
+        division_capacity,
+        min_new_division_students=int(min_new_div) if min_new_div not in (None, "", 0) else None,
+    )
+    total_divisions = int(payload.get("total_divisions", div_info.get("total_divisions", calc_div["total_divisions"])))
+    distribution_summary = str(div_info.get("distribution_summary") or calc_div["distribution_summary"]).strip()
 
     subjects = payload.get("subjects") or []
     totals = payload.get("totals") or {
@@ -63,6 +60,7 @@ def _build_export_context(payload: dict[str, Any]) -> dict[str, Any]:
         "branch_code": branch_code,
         "branch_name": branch_name,
         "semester_number": semester_number,
+        "term_type": term_type,
         "timeline_label": timeline_label,
         "effective_date": effective_date,
         "curriculum_title": curriculum_title,
@@ -254,17 +252,23 @@ def export_xlsx(payload: dict[str, Any]) -> bytes:
         height=22,
     )
 
-    sheet_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        '<cols>'
+    cols_xml = (
         '<col min="1" max="1" width="8" customWidth="1"/>'
         '<col min="2" max="2" width="14" customWidth="1"/>'
         '<col min="3" max="3" width="32" customWidth="1"/>'
         '<col min="4" max="12" width="17" customWidth="1"/>'
-        '</cols>'
+    )
+    return _build_xlsx_workbook("Workload Matrix", cols_xml, rows_xml)
+
+
+def _build_xlsx_workbook(sheet_name: str, cols_xml: str, rows_xml: list[str]) -> bytes:
+    """Package rows and column definitions into a valid OOXML .xlsx archive."""
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"<cols>{cols_xml}</cols>"
         f'<sheetData>{"".join(rows_xml)}</sheetData>'
-        '</worksheet>'
+        "</worksheet>"
     )
 
     styles_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -319,10 +323,11 @@ def export_xlsx(payload: dict[str, Any]) -> bytes:
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"""
 
-    workbook_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    safe_sheet = escape(sheet_name[:31] or "Sheet1")
+    workbook_xml = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Workload Matrix" sheetId="1" r:id="rId1"/>
+    <sheet name="{safe_sheet}" sheetId="1" r:id="rId1"/>
   </sheets>
 </workbook>"""
 
@@ -472,7 +477,7 @@ def export_pdf(payload: dict[str, Any]) -> bytes:
             prefix = "Branch: " if idx_b == 0 else "        "
             cmds.append(f"BT /F1 8.5 Tf {margin + 12} {y_l} Td ({_pdf_escape(prefix + b_line)}) Tj ET")
             y_l -= 12
-        cmds.append(f"BT /F1 8.5 Tf {margin + 12} {y_l} Td ({_pdf_escape('Semester: Semester ' + str(ctx['semester_number']))}) Tj ET")
+        cmds.append(f"BT /F1 8.5 Tf {margin + 12} {y_l} Td ({_pdf_escape('Semester: Semester ' + str(ctx['semester_number']) + ' (' + ctx['term_type'] + ')')}) Tj ET")
         y_l -= 12
         cmds.append(f"BT /F1 8.5 Tf {margin + 12} {y_l} Td ({_pdf_escape('Timeline Term: ' + ctx['timeline_label'])}) Tj ET")
         y_l -= 12
@@ -661,7 +666,11 @@ def export_pdf(payload: dict[str, Any]) -> bytes:
         cmds.append(f"BT /F1 8 Tf {margin} 24 Td ({_pdf_escape(footer)}) Tj ET")
         page_streams.append("\n".join(cmds))
 
-    # Assemble PDF objects
+    return _assemble_pdf(page_streams, page_w, page_h)
+
+
+def _assemble_pdf(page_streams: list[str], page_w: int, page_h: int) -> bytes:
+    """Assemble PDF 1.4 page streams with standard Type1 Helvetica, Courier, and Times fonts."""
     objects: list[bytes] = []
     # 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold, 5: F3 Courier, 6: F4 Times-Roman, 7: F5 Times-Bold
     objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
@@ -710,3 +719,317 @@ def export_pdf(payload: dict[str, Any]) -> bytes:
         f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
     )
     return buf.getvalue()
+
+
+def _faculty_summary(members: list[dict[str, Any]]) -> dict[str, Any]:
+    counts = {
+        "Professor": 0,
+        "Associate Professor": 0,
+        "Assistant Professor": 0,
+        "Technical Trainer": 0,
+    }
+    total_hours = 0.0
+    for m in members:
+        desig = str(m.get("designation") or "")
+        if desig in counts:
+            counts[desig] += 1
+        total_hours += float(m.get("workload_hours") or 0)
+    return {
+        "total_staff": len(members),
+        "total_hours": round(total_hours, 2),
+        "counts": counts,
+    }
+
+
+def export_faculty_xlsx(branch: dict[str, Any], members: list[dict[str, Any]]) -> bytes:
+    """Export department Faculty Meta roster as a genuine .xlsx Excel workbook."""
+    summary = _faculty_summary(members)
+    counts = summary["counts"]
+    rows_xml: list[str] = []
+
+    def add_row(r_idx: int, cells: list[tuple[Any, int]], height: float | None = None) -> None:
+        ht = f' ht="{height}" customHeight="1"' if height else ""
+        cell_xml = "".join(_xlsx_cell(r_idx, c_idx, val, st) for c_idx, (val, st) in enumerate(cells, start=1))
+        rows_xml.append(f'<row r="{r_idx}"{ht}>{cell_xml}</row>')
+
+    add_row(1, [("Parul's Hayagriva — Department Faculty Meta Roster", 1)], height=26)
+    add_row(2, [("Parul University | Faculty of Engineering and Technology (FET)", 2)], height=18)
+    add_row(3, [
+        ("Department:", 3), (f"{branch['code']} — {branch['name']}", 0),
+        ("Category:", 3), (branch.get("category", "FET"), 0),
+        ("Level:", 3), (branch.get("programme_level", "B.Tech"), 0),
+    ])
+    add_row(4, [
+        ("Total Faculty:", 3), (summary["total_staff"], 6),
+        ("Total Weekly Hours:", 3), (summary["total_hours"], 7),
+        ("Generated:", 3), (datetime.now().strftime("%d-%b-%Y %H:%M"), 0),
+    ])
+    add_row(5, [
+        ("Professors:", 3), (counts["Professor"], 6),
+        ("Associate Professors:", 3), (counts["Associate Professor"], 6),
+        ("Asst. Prof / Trainers:", 3), (f"{counts['Assistant Professor']} / {counts['Technical Trainer']}", 0),
+    ])
+    rows_xml.append('<row r="6"></row>')
+
+    headers = [
+        "S.No",
+        "Designation",
+        "Faculty Name",
+        "MIS ID",
+        "Workload Hours (Hrs/Wk)",
+        "Remarks",
+    ]
+    add_row(7, [(h, 4) for h in headers], height=24)
+
+    row_cursor = 8
+    for idx, m in enumerate(members, start=1):
+        add_row(
+            row_cursor,
+            [
+                (idx, 6),
+                (m.get("designation", ""), 5),
+                (m.get("name", ""), 5),
+                (m.get("mis_id", ""), 5),
+                (float(m.get("workload_hours", 0) or 0), 6),
+                (m.get("remarks", "") or "—", 5),
+            ],
+        )
+        row_cursor += 1
+
+    add_row(
+        row_cursor,
+        [
+            ("", 7),
+            ("TOTAL", 7),
+            (f"{summary['total_staff']} Faculty Member(s)", 7),
+            ("", 7),
+            (summary["total_hours"], 7),
+            ("", 7),
+        ],
+        height=22,
+    )
+
+    cols_xml = (
+        '<col min="1" max="1" width="8" customWidth="1"/>'
+        '<col min="2" max="2" width="24" customWidth="1"/>'
+        '<col min="3" max="3" width="30" customWidth="1"/>'
+        '<col min="4" max="4" width="16" customWidth="1"/>'
+        '<col min="5" max="5" width="22" customWidth="1"/>'
+        '<col min="6" max="6" width="34" customWidth="1"/>'
+    )
+    sheet_label = f"{branch['code']} Faculty"
+    return _build_xlsx_workbook(sheet_label, cols_xml, rows_xml)
+
+
+def export_faculty_pdf(branch: dict[str, Any], members: list[dict[str, Any]]) -> bytes:
+    """Export department Faculty Meta roster as a Landscape A4 PDF 1.4 report."""
+    summary = _faculty_summary(members)
+    counts = summary["counts"]
+    page_w, page_h = 842, 595  # Landscape A4
+    margin = 34
+    content_w = page_w - 2 * margin  # 774 pt
+    generated_at = datetime.now().strftime("%d-%b-%Y %H:%M")
+
+    # Columns summing to 774 pt: (label, width, align_right)
+    col_specs = [
+        ("S.No", 36, True),
+        ("Designation", 140, False),
+        ("Faculty Name", 190, False),
+        ("MIS ID", 96, False),
+        ("Workload Hrs/Wk", 102, True),
+        ("Remarks", 210, False),
+    ]
+    cols: list[tuple[str, float, float, bool]] = []
+    cx = float(margin)
+    for label, w, align_r in col_specs:
+        cols.append((label, cx, float(w), align_r))
+        cx += w
+
+    def draw_header(cmds: list[str], is_first_page: bool) -> float:
+        cmds.append("0.890 0.118 0.235 rg")
+        cmds.append(f"{margin} {page_h - 32} {content_w} 6 re f")
+        cmds.append("1.000 0.824 0.000 rg")
+        cmds.append(f"{margin} {page_h - 35} {content_w} 2 re f")
+
+        cmds.append("0.890 0.118 0.235 rg")
+        cmds.append(f"{margin} {page_h - 82} 42 42 re f")
+        cmds.append("1.000 0.824 0.000 rg")
+        cmds.append(f"{margin} {page_h - 70} 42 12 re f")
+        cmds.append("1 1 1 rg")
+        cmds.append(f"BT /F2 11 Tf {margin + 10} {page_h - 54} Td (Parul) Tj ET")
+        cmds.append("0.133 0.133 0.133 rg")
+        cmds.append(f"BT /F2 6.2 Tf {margin + 4} {page_h - 66} Td (NAAC A++) Tj ET")
+        cmds.append("1 1 1 rg")
+        cmds.append(f"BT /F1 5.5 Tf {margin + 12} {page_h - 78} Td (FET) Tj ET")
+
+        uni_title = _pdf_escape("PARUL UNIVERSITY  -  FACULTY OF ENGINEERING AND TECHNOLOGY")
+        app_sub = _pdf_escape("Parul's Hayagriva  |  Department Faculty Meta & Workload Roster")
+        tag_sub = _pdf_escape("Calculations for Great Academic Experience")
+
+        cmds.append("0.890 0.118 0.235 rg")
+        cmds.append(f"BT /F5 12.5 Tf {margin + 52} {page_h - 54} Td ({uni_title}) Tj ET")
+        cmds.append("0.106 0.141 0.196 rg")
+        cmds.append(f"BT /F2 10.5 Tf {margin + 52} {page_h - 69} Td ({app_sub}) Tj ET")
+        cmds.append("0.333 0.376 0.439 rg")
+        cmds.append(f"BT /F1 8.5 Tf {margin + 52} {page_h - 81} Td ({tag_sub}) Tj ET")
+
+        cmds.append("0.333 0.376 0.439 rg")
+        cmds.append(f"BT /F1 8 Tf {page_w - margin - 135} {page_h - 54} Td ({_pdf_escape('Generated: ' + generated_at)}) Tj ET")
+
+        if not is_first_page:
+            cont = _pdf_escape(f"{branch['code']} - Faculty Meta Roster (Continued)")
+            cmds.append("0.106 0.141 0.196 rg")
+            cmds.append(f"BT /F2 9 Tf {page_w - margin - 185} {page_h - 72} Td ({cont}) Tj ET")
+            return float(page_h - 96)
+
+        box_h = 74.0
+        box_bottom = page_h - 92 - box_h
+        cmds.append("0.980 0.976 0.965 rg")
+        cmds.append(f"{margin} {box_bottom:.1f} {content_w} {box_h:.1f} re f")
+        cmds.append("0.820 0.788 0.725 RG 0.7 w")
+        cmds.append(f"{margin} {box_bottom:.1f} {content_w} {box_h:.1f} re S")
+
+        mid_x = margin + content_w * 0.52
+        cmds.append(f"{mid_x:.1f} {box_bottom + 8:.1f} m {mid_x:.1f} {box_bottom + box_h - 8:.1f} l S")
+
+        ly = page_h - 108
+        cmds.append("0.890 0.118 0.235 rg")
+        cmds.append(f"BT /F2 8.5 Tf {margin + 12} {ly} Td (DEPARTMENT PROFILE) Tj ET")
+        cmds.append(f"BT /F2 8.5 Tf {mid_x + 12:.1f} {ly} Td (FACULTY STRENGTH & WORKLOAD CAPACITY) Tj ET")
+
+        cmds.append("0.106 0.141 0.196 rg")
+        dept_lines = _wrap_lines(f"{branch['code']} - {branch['name']}", 48, max_lines=2)
+        y_l = ly - 15
+        for idx_d, d_line in enumerate(dept_lines):
+            prefix = "Department: " if idx_d == 0 else "            "
+            cmds.append(f"BT /F1 8.5 Tf {margin + 12} {y_l} Td ({_pdf_escape(prefix + d_line)}) Tj ET")
+            y_l -= 12
+        cat_line = f"Category: {branch.get('category', 'FET')}   |   Level: {branch.get('programme_level', 'B.Tech')}"
+        cmds.append(f"BT /F1 8.5 Tf {margin + 12} {y_l} Td ({_pdf_escape(cat_line)}) Tj ET")
+
+        y_r = ly - 15
+        tot_line = f"Total Faculty: {summary['total_staff']}   |   Total Workload Capacity: {_fmt_num(summary['total_hours'])} hrs/wk"
+        cmds.append(f"BT /F2 8.5 Tf {mid_x + 12:.1f} {y_r} Td ({_pdf_escape(tot_line)}) Tj ET")
+        y_r -= 13
+        desig_line_1 = f"Professors: {counts['Professor']}   |   Associate Professors: {counts['Associate Professor']}"
+        desig_line_2 = f"Assistant Professors: {counts['Assistant Professor']}   |   Technical Trainers: {counts['Technical Trainer']}"
+        cmds.append(f"BT /F1 8.5 Tf {mid_x + 12:.1f} {y_r} Td ({_pdf_escape(desig_line_1)}) Tj ET")
+        y_r -= 12
+        cmds.append(f"BT /F1 8.5 Tf {mid_x + 12:.1f} {y_r} Td ({_pdf_escape(desig_line_2)}) Tj ET")
+
+        return float(box_bottom - 14)
+
+    def draw_table_header(cmds: list[str], y_top: float) -> float:
+        hdr_h = 26.0
+        cmds.append("0.945 0.929 0.894 rg")
+        cmds.append(f"{margin} {y_top - hdr_h:.1f} {content_w} {hdr_h} re f")
+        cmds.append("0.890 0.118 0.235 RG 1.0 w")
+        cmds.append(f"{margin} {y_top - hdr_h:.1f} m {page_w - margin} {y_top - hdr_h:.1f} l S")
+        cmds.append("0.773 0.733 0.663 RG 0.6 w")
+        cmds.append(f"{margin} {y_top - hdr_h:.1f} {content_w} {hdr_h} re S")
+
+        cmds.append("0.106 0.141 0.196 rg")
+        for label, x, w, align_r in cols:
+            tx = (x + w - 6 - len(label) * 4.5) if align_r else (x + 6)
+            cmds.append(f"BT /F2 8.2 Tf {tx:.1f} {y_top - 16:.1f} Td ({_pdf_escape(label)}) Tj ET")
+        return y_top - hdr_h
+
+    pages_cmds: list[list[str]] = []
+    cur_cmds: list[str] = []
+    y_cursor = draw_header(cur_cmds, is_first_page=True)
+    y_cursor = draw_table_header(cur_cmds, y_cursor)
+    bottom_limit = 96.0
+
+    if not members:
+        y_cursor -= 26.0
+        cur_cmds.append("0.867 0.839 0.788 RG 0.5 w")
+        cur_cmds.append(f"{margin} {y_cursor:.1f} m {page_w - margin} {y_cursor:.1f} l S")
+        cur_cmds.append("0.333 0.376 0.439 rg")
+        cur_cmds.append(f"BT /F1 8.5 Tf {margin + 12} {y_cursor + 9:.1f} Td (No faculty members recorded for this department yet.) Tj ET")
+    else:
+        for idx, m in enumerate(members, start=1):
+            name_lines = _wrap_lines(str(m.get("name", "")), 34, max_lines=2)
+            rem_lines = _wrap_lines(str(m.get("remarks", "") or "—"), 38, max_lines=2)
+            max_l = max(len(name_lines), len(rem_lines))
+            row_h = 32.0 if max_l > 1 else 23.0
+
+            if y_cursor - row_h < bottom_limit:
+                pages_cmds.append(cur_cmds)
+                cur_cmds = []
+                y_cursor = draw_header(cur_cmds, is_first_page=False)
+                y_cursor = draw_table_header(cur_cmds, y_cursor)
+
+            y_cursor -= row_h
+            if idx % 2 == 0:
+                cur_cmds.append("0.980 0.976 0.965 rg")
+                cur_cmds.append(f"{margin} {y_cursor:.1f} {content_w} {row_h:.1f} re f")
+
+            cur_cmds.append("0.867 0.839 0.788 RG 0.5 w")
+            cur_cmds.append(f"{margin} {y_cursor:.1f} m {page_w - margin} {y_cursor:.1f} l S")
+
+            vals = [
+                str(idx),
+                _truncate(str(m.get("designation", "")), 24),
+                name_lines,
+                _truncate(str(m.get("mis_id", "")), 16),
+                f"{_fmt_num(m.get('workload_hours', 0))} hrs",
+                rem_lines,
+            ]
+            top_y = y_cursor + row_h - 14.5
+            for c_i, (val, (_, x, w, align_r)) in enumerate(zip(vals, cols)):
+                if isinstance(val, list):
+                    cur_cmds.append("0.106 0.141 0.196 rg")
+                    for l_i, line_txt in enumerate(val):
+                        cur_cmds.append(f"BT /F1 8.3 Tf {x + 6:.1f} {top_y - l_i * 11:.1f} Td ({_pdf_escape(line_txt)}) Tj ET")
+                else:
+                    txt = str(val)
+                    if c_i == 4:
+                        cur_cmds.append("0.890 0.118 0.235 rg")
+                        font_ref = "/F2"
+                    elif c_i in (0, 3):
+                        cur_cmds.append("0.106 0.141 0.196 rg")
+                        font_ref = "/F3"
+                    else:
+                        cur_cmds.append("0.106 0.141 0.196 rg")
+                        font_ref = "/F2"
+                    tx = (x + w - 6 - len(txt) * 4.9) if align_r else (x + 6)
+                    cur_cmds.append(f"BT {font_ref} 8.3 Tf {tx:.1f} {y_cursor + (row_h - 8) / 2:.1f} Td ({_pdf_escape(txt)}) Tj ET")
+
+    if y_cursor - 42 < 48:
+        pages_cmds.append(cur_cmds)
+        cur_cmds = []
+        y_cursor = draw_header(cur_cmds, is_first_page=False)
+        y_cursor = draw_table_header(cur_cmds, y_cursor)
+
+    tot_h = 26.0
+    y_cursor -= tot_h
+    cur_cmds.append("0.976 0.937 0.941 rg")
+    cur_cmds.append(f"{margin} {y_cursor:.1f} {content_w} {tot_h:.1f} re f")
+    cur_cmds.append("0.890 0.118 0.235 RG 1.1 w")
+    cur_cmds.append(f"{margin} {y_cursor:.1f} {content_w} {tot_h:.1f} re S")
+
+    cur_cmds.append("0.106 0.141 0.196 rg")
+    cur_cmds.append(f"BT /F2 8.6 Tf {cols[1][1] + 6:.1f} {y_cursor + 9:.1f} Td ({_pdf_escape('DEPARTMENT TOTAL')}) Tj ET")
+    cur_cmds.append(f"BT /F2 8.6 Tf {cols[2][1] + 6:.1f} {y_cursor + 9:.1f} Td ({_pdf_escape(str(summary['total_staff']) + ' Faculty Member(s)')}) Tj ET")
+    tot_hrs_txt = f"{_fmt_num(summary['total_hours'])} hrs"
+    cur_cmds.append("0.890 0.118 0.235 rg")
+    cur_cmds.append(
+        f"BT /F2 8.8 Tf {cols[4][1] + cols[4][2] - 6 - len(tot_hrs_txt) * 5.0:.1f} {y_cursor + 9:.1f} Td ({_pdf_escape(tot_hrs_txt)}) Tj ET"
+    )
+
+    pages_cmds.append(cur_cmds)
+    total_pages = len(pages_cmds)
+    page_streams: list[str] = []
+    for p_idx, cmds in enumerate(pages_cmds, start=1):
+        cmds.append("0.820 0.788 0.725 RG 0.5 w")
+        cmds.append(f"{margin} 38 m {page_w - margin} 38 l S")
+        cmds.append("0.333 0.376 0.439 rg")
+        footer = (
+            f"Parul University (FET) - Parul's Hayagriva   |   "
+            f"Department Faculty Meta ({branch['code']})   |   "
+            f"Page {p_idx} of {total_pages}"
+        )
+        cmds.append(f"BT /F1 8 Tf {margin} 24 Td ({_pdf_escape(footer)}) Tj ET")
+        page_streams.append("\n".join(cmds))
+
+    return _assemble_pdf(page_streams, page_w, page_h)

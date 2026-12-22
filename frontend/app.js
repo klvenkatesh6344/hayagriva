@@ -9,6 +9,22 @@
     { subject_code: "HS301", subject_name: "Professional Skills", theory_credits: 2, lab_credits: 0, lab_batches: 2 },
   ];
 
+  const FACULTY_DESIGNATIONS = [
+    "Professor",
+    "Associate Professor",
+    "Assistant Professor",
+    "Technical Trainer",
+  ];
+
+  function getSemesterTerm(sem) {
+    return Number(sem) % 2 === 1 ? "Odd Term" : "Even Term";
+  }
+
+  function defaultTimelineForSem(sem) {
+    const yr = new Date().getFullYear();
+    return `AY ${yr}-${String(yr + 1).slice(-2)} • ${getSemesterTerm(sem)}`;
+  }
+
   const state = {
     activePage: "branches",
     navHistory: [],
@@ -18,7 +34,8 @@
     selectedSemester: 1,
     totalStudents: 3000,
     divisionCapacity: 75,
-    timelineLabel: `AY ${new Date().getFullYear()}-${String(new Date().getFullYear() + 1).slice(-2)} • Odd Term`,
+    minNewDiv: 0,
+    timelineLabel: defaultTimelineForSem(1),
     effectiveDate: new Date().toISOString().slice(0, 10),
     curriculumRefId: "",
     revisionNote: "",
@@ -26,6 +43,11 @@
     references: [],
     branchSnapshots: [],
     loadedSnapshotId: null,
+    overviewTerm: "Odd Term",
+    facultyMembers: [],
+    facultyCategory: "ALL",
+    openFacultyForms: new Set(),
+    editingFacultyByBranch: {},
   };
 
   const $ = (id) => document.getElementById(id);
@@ -94,6 +116,7 @@
     if (pageName === "branches") loadBranches();
     if (pageName === "timeline") loadTimeline();
     if (pageName === "curriculum") loadCurriculumRefs();
+    if (pageName === "faculty") loadFacultyMeta();
     if (pageName === "overview") loadOverview();
   }
 
@@ -214,13 +237,18 @@
     grid.innerHTML = "";
     for (let sem = 1; sem <= branch.total_semesters; sem++) {
       const snap = latestBySem.get(sem);
+      const term = getSemesterTerm(sem);
+      const termCls = term === "Odd Term" ? "odd" : "even";
       const card = document.createElement("button");
       card.type = "button";
       card.className = `semester-card ${snap ? "configured" : ""}`;
       card.innerHTML = snap
         ? `
           <div>
-            <div class="eyebrow">CONFIGURED &bull; ${escapeHtml(snap.timeline_label)}</div>
+            <div class="branch-card-top" style="margin-bottom:6px;">
+              <div class="eyebrow">CONFIGURED &bull; ${escapeHtml(snap.timeline_label)}</div>
+              <span class="term-badge ${termCls}">${term}</span>
+            </div>
             <h3>Semester ${sem}</h3>
             <div class="semester-meta">
               <span>Students: <strong class="mono">${snap.total_students}</strong> &bull; Divisions: <strong class="mono">${snap.total_divisions}</strong></span>
@@ -235,7 +263,10 @@
         `
         : `
           <div>
-            <div class="eyebrow">NEW WORKSHEET</div>
+            <div class="branch-card-top" style="margin-bottom:6px;">
+              <div class="eyebrow">NEW WORKSHEET</div>
+              <span class="term-badge ${termCls}">${term}</span>
+            </div>
             <h3>Semester ${sem}</h3>
             <div class="semester-meta">
               <span>No saved calculation yet.</span>
@@ -262,11 +293,15 @@
 
     state.selectedBranchId = branch.id;
     state.selectedSemester = sem;
+    const term = getSemesterTerm(sem);
+    const termBadge = $("calc-term-badge");
+    termBadge.textContent = term;
+    termBadge.className = `term-badge ${term === "Odd Term" ? "odd" : "even"}`;
 
     $("calc-crumb-branch-btn").textContent = branch.code;
-    $("calc-crumb-sem").textContent = `Semester ${sem}`;
+    $("calc-crumb-sem").textContent = `Semester ${sem} (${term})`;
     $("calc-heading").textContent = `${branch.code} (${branch.name}) — Semester ${sem}`;
-    $("calc-subheading").textContent = branch.description || "Weekly teaching workload calculation";
+    $("calc-subheading").textContent = `${term} • ${branch.description || "Weekly teaching workload calculation"}`;
     $("print-timestamp").textContent = `Generated: ${new Date().toLocaleString()}`;
 
     const qSelect = $("quick-sem-select");
@@ -274,7 +309,7 @@
     for (let s = 1; s <= branch.total_semesters; s++) {
       const opt = document.createElement("option");
       opt.value = String(s);
-      opt.textContent = `Semester ${s}`;
+      opt.textContent = `Sem ${s} (${getSemesterTerm(s)})`;
       qSelect.appendChild(opt);
     }
     qSelect.value = String(sem);
@@ -283,6 +318,7 @@
     if (res.snapshot) {
       applySnapshotToForm(res.snapshot);
     } else {
+      state.timelineLabel = defaultTimelineForSem(sem);
       markUnsaved();
       syncFormInputs();
       renderSubjectsTable();
@@ -295,6 +331,7 @@
   function applySnapshotToForm(snap) {
     state.totalStudents = snap.total_students;
     state.divisionCapacity = snap.division_capacity;
+    state.minNewDiv = snap.min_new_division_students || 0;
     state.timelineLabel = snap.timeline_label;
     state.effectiveDate = snap.effective_date;
     state.curriculumRefId = snap.curriculum_ref_id ? String(snap.curriculum_ref_id) : "";
@@ -316,6 +353,7 @@
   function syncFormInputs() {
     $("total-students").value = state.totalStudents;
     $("division-capacity").value = state.divisionCapacity;
+    $("min-new-div").value = state.minNewDiv;
     $("timeline-label").value = state.timelineLabel;
     $("effective-date").value = state.effectiveDate;
     $("curriculum-ref-select").value = state.curriculumRefId;
@@ -325,16 +363,40 @@
   function computeLiveWorkload() {
     const students = Math.max(0, Math.round(Number(state.totalStudents) || 0));
     const capacity = Math.max(1, Math.round(Number(state.divisionCapacity) || 1));
-    const totalDivisions = students === 0 ? 0 : Math.ceil(students / capacity);
-    const fullDivisions = Math.floor(students / capacity);
-    const remainder = students % capacity;
+    const autoThreshold = Math.ceil(capacity * 0.5);
+    const rawMin = Math.round(Number(state.minNewDiv) || 0);
+    const threshold = Math.max(1, Math.min(capacity, rawMin > 0 ? rawMin : autoThreshold));
 
+    let totalDivisions = 0;
     let breakdown = "0 students enrolled";
-    if (students > 0) {
-      breakdown =
-        remainder === 0
-          ? `${totalDivisions} divisions × ${capacity} students`
-          : `${totalDivisions} divisions (${fullDivisions}×${capacity} + 1×${remainder})`;
+    let packedRemainder = false;
+
+    if (students > 0 && students <= capacity) {
+      totalDivisions = 1;
+      breakdown = `1 division × ${students} students`;
+    } else if (students > capacity) {
+      const baseDivs = Math.floor(students / capacity);
+      const remainder = students % capacity;
+      if (remainder === 0) {
+        totalDivisions = baseDivs;
+      } else if (remainder < threshold) {
+        totalDivisions = baseDivs;
+        packedRemainder = true;
+      } else {
+        totalDivisions = baseDivs + 1;
+      }
+
+      const avgFloor = Math.floor(students / totalDivisions);
+      const extraCount = students % totalDivisions;
+      if (extraCount === 0) {
+        breakdown = `${totalDivisions} divisions × ${avgFloor} students`;
+      } else {
+        const lowCount = totalDivisions - extraCount;
+        breakdown = `${totalDivisions} divisions (${extraCount} × ${avgFloor + 1} + ${lowCount} × ${avgFloor} students)`;
+      }
+      if (packedRemainder) {
+        breakdown += ` • packed ${remainder} remainder (< ${threshold})`;
+      }
     }
 
     const rows = state.subjects.map((s, idx) => {
@@ -635,26 +697,267 @@
     });
   }
 
+  /* ---------------- Faculty Meta Page ---------------- */
+  async function loadFacultyMeta() {
+    const [bRes, fRes] = await Promise.all([
+      state.branches.length ? Promise.resolve({ branches: state.branches }) : api("/api/branches"),
+      api("/api/faculty"),
+    ]);
+    state.branches = bRes.branches;
+    state.facultyMembers = fRes.faculty || [];
+    renderFacultyMeta();
+  }
+
+  function renderFacultyMeta() {
+    const grid = $("faculty-dept-grid");
+    if (!grid) return;
+
+    const q = ($("faculty-dept-search")?.value || "").trim().toLowerCase();
+    const byBranch = new Map();
+    state.facultyMembers.forEach((m) => {
+      if (!byBranch.has(m.branch_id)) byBranch.set(m.branch_id, []);
+      byBranch.get(m.branch_id).push(m);
+    });
+
+    const filteredBranches = state.branches.filter((b) => {
+      const catOk =
+        state.facultyCategory === "ALL" || (b.category || "") === state.facultyCategory;
+      if (!catOk) return false;
+      if (!q) return true;
+      const branchHit =
+        b.code.toLowerCase().includes(q) || b.name.toLowerCase().includes(q);
+      const staff = byBranch.get(b.id) || [];
+      const staffHit = staff.some(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.mis_id.toLowerCase().includes(q) ||
+          m.designation.toLowerCase().includes(q)
+      );
+      return branchHit || staffHit;
+    });
+
+    if (!filteredBranches.length) {
+      grid.innerHTML = `<p class="muted">No departments matched "${escapeHtml(q)}".</p>`;
+      return;
+    }
+
+    grid.innerHTML = "";
+    filteredBranches.forEach((b) => {
+      const members = byBranch.get(b.id) || [];
+      const totalHours = members.reduce((acc, m) => acc + Number(m.workload_hours || 0), 0);
+      const countByDesig = {};
+      FACULTY_DESIGNATIONS.forEach((d) => { countByDesig[d] = 0; });
+      members.forEach((m) => {
+        countByDesig[m.designation] = (countByDesig[m.designation] || 0) + 1;
+      });
+
+      const isFormOpen = state.openFacultyForms.has(b.id);
+      const editMember = state.editingFacultyByBranch[b.id] || null;
+
+      const card = document.createElement("article");
+      card.className = "faculty-dept-card";
+      card.innerHTML = `
+        <div class="faculty-dept-head">
+          <div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="code-chip">${escapeHtml(b.code)}</span>
+              <span class="level-pill">${escapeHtml(b.category || "FET")}</span>
+            </div>
+            <h3>${escapeHtml(b.name)}</h3>
+          </div>
+          <div class="faculty-stats-pills">
+            <span class="fac-pill">Total Staff: <strong>${members.length}</strong></span>
+            <span class="fac-pill">Total Workload: <strong>${fmt(totalHours)} hrs/wk</strong></span>
+            <span class="fac-pill">Prof: <strong>${countByDesig["Professor"]}</strong></span>
+            <span class="fac-pill">Assoc: <strong>${countByDesig["Associate Professor"]}</strong></span>
+            <span class="fac-pill">Asst: <strong>${countByDesig["Assistant Professor"]}</strong></span>
+            <span class="fac-pill">Trainer: <strong>${countByDesig["Technical Trainer"]}</strong></span>
+            <a class="btn btn-outline btn-sm" href="/api/faculty/export/pdf?branch_id=${b.id}" download>Download PDF</a>
+            <a class="btn btn-outline btn-sm" href="/api/faculty/export/xlsx?branch_id=${b.id}" download>Download Excel</a>
+            <button class="btn btn-primary btn-sm" type="button" data-toggle-fac-form="${b.id}">
+              ${isFormOpen ? "Close Form" : "+ Add Faculty"}
+            </button>
+          </div>
+        </div>
+
+        ${isFormOpen ? `
+          <form class="faculty-form-box" data-fac-form="${b.id}">
+            <div class="eyebrow" style="margin-bottom:8px;">
+              ${editMember ? `EDIT FACULTY MEMBER (${escapeHtml(editMember.mis_id)})` : `ADD FACULTY TO ${escapeHtml(b.code)}`}
+            </div>
+            <div class="faculty-form-grid">
+              <label class="field">
+                <span>Designation *</span>
+                <select name="designation" required>
+                  ${FACULTY_DESIGNATIONS.map((d) => `<option value="${d}" ${editMember && editMember.designation === d ? "selected" : ""}>${d}</option>`).join("")}
+                </select>
+              </label>
+              <label class="field">
+                <span>Faculty Name *</span>
+                <input name="name" type="text" required placeholder="e.g. Dr. Rajesh Patel" value="${escapeHtml(editMember ? editMember.name : "")}">
+              </label>
+              <label class="field">
+                <span>MIS ID *</span>
+                <input name="mis_id" type="text" required placeholder="e.g. PUFET1042" value="${escapeHtml(editMember ? editMember.mis_id : "")}">
+              </label>
+              <label class="field">
+                <span>No. of Hours Workload *</span>
+                <input name="workload_hours" type="number" min="0" step="0.5" required placeholder="e.g. 16" value="${editMember ? editMember.workload_hours : 16}">
+              </label>
+              <label class="field">
+                <span>Remarks</span>
+                <input name="remarks" type="text" placeholder="e.g. Lab Coordinator / Subject Lead" value="${escapeHtml(editMember ? editMember.remarks : "")}">
+              </label>
+            </div>
+            <div class="faculty-form-actions">
+              <button class="btn btn-outline btn-sm" type="button" data-cancel-fac-form="${b.id}">Cancel</button>
+              <button class="btn btn-primary btn-sm" type="submit">${editMember ? "Update Faculty" : "Save Faculty Member"}</button>
+            </div>
+          </form>
+        ` : ""}
+
+        ${members.length ? `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Designation</th>
+                  <th>Faculty Name</th>
+                  <th>MIS ID</th>
+                  <th class="num">Workload Hours</th>
+                  <th>Remarks</th>
+                  <th class="no-print" style="width:130px;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${members.map((m) => `
+                  <tr>
+                    <td><strong>${escapeHtml(m.designation)}</strong></td>
+                    <td>${escapeHtml(m.name)}</td>
+                    <td class="mono">${escapeHtml(m.mis_id)}</td>
+                    <td class="num col-emphasis">${fmt(m.workload_hours)} hrs</td>
+                    <td class="muted">${escapeHtml(m.remarks || "—")}</td>
+                    <td class="no-print">
+                      <button class="btn btn-outline btn-sm" type="button" data-edit-fac="${m.id}" data-branch-id="${b.id}">Edit</button>
+                      <button class="btn btn-danger-outline btn-sm" type="button" data-del-fac="${m.id}">&times;</button>
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        ` : `<p class="muted small" style="margin:4px 0 0;">No faculty members added to ${escapeHtml(b.code)} yet.</p>`}
+      `;
+      grid.appendChild(card);
+    });
+
+    grid.querySelectorAll("[data-toggle-fac-form]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const bId = Number(btn.dataset.toggleFacForm);
+        if (state.openFacultyForms.has(bId)) {
+          state.openFacultyForms.delete(bId);
+          state.editingFacultyByBranch[bId] = null;
+        } else {
+          state.openFacultyForms.add(bId);
+        }
+        renderFacultyMeta();
+      });
+    });
+
+    grid.querySelectorAll("[data-cancel-fac-form]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const bId = Number(btn.dataset.cancelFacForm);
+        state.openFacultyForms.delete(bId);
+        state.editingFacultyByBranch[bId] = null;
+        renderFacultyMeta();
+      });
+    });
+
+    grid.querySelectorAll("[data-fac-form]").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const bId = Number(form.dataset.facForm);
+        const editObj = state.editingFacultyByBranch[bId] || null;
+        const fd = new FormData(form);
+        const payload = {
+          branch_id: bId,
+          designation: fd.get("designation"),
+          name: fd.get("name"),
+          mis_id: fd.get("mis_id"),
+          workload_hours: Number(fd.get("workload_hours") || 0),
+          remarks: fd.get("remarks") || "",
+        };
+        try {
+          if (editObj) {
+            await api(`/api/faculty/${editObj.id}`, {
+              method: "PUT",
+              body: JSON.stringify(payload),
+            });
+            showToast("Faculty member updated.");
+          } else {
+            await api("/api/faculty", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            showToast("Faculty member added.");
+          }
+          state.editingFacultyByBranch[bId] = null;
+          state.openFacultyForms.delete(bId);
+          await loadFacultyMeta();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    grid.querySelectorAll("[data-edit-fac]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const facId = Number(btn.dataset.editFac);
+        const bId = Number(btn.dataset.branchId);
+        const member = state.facultyMembers.find((m) => m.id === facId);
+        if (!member) return;
+        state.editingFacultyByBranch[bId] = member;
+        state.openFacultyForms.add(bId);
+        renderFacultyMeta();
+      });
+    });
+
+    grid.querySelectorAll("[data-del-fac]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const facId = Number(btn.dataset.delFac);
+        await api(`/api/faculty/${facId}`, { method: "DELETE" });
+        showToast("Faculty member removed.");
+        await loadFacultyMeta();
+      });
+    });
+  }
+
   async function loadOverview() {
-    const ov = await api("/api/overview");
+    const ov = await api(`/api/overview?term=${encodeURIComponent(state.overviewTerm)}`);
+    const termDesc =
+      state.overviewTerm === "Odd Term"
+        ? "Odd Term semesters (Sem 1, 3, 5, 7)"
+        : "Even Term semesters (Sem 2, 4, 6, 8)";
+    $("overview-term-subtitle").textContent = `Showing grand metrics for ${termDesc}.`;
+
     $("overview-kpis").innerHTML = `
       <div class="kpi-box">
-        <div class="eyebrow">FET BRANCHES / ACTIVE SEMS</div>
+        <div class="eyebrow">ACTIVE SEMS (${escapeHtml(state.overviewTerm.toUpperCase())})</div>
         <div class="kpi-value mono">${ov.branch_count} / ${ov.configured_branch_semesters}</div>
-        <div class="muted small">departments tracked</div>
+        <div class="muted small">branches / configured term sems</div>
       </div>
       <div class="kpi-box">
         <div class="eyebrow">TOTAL STUDENTS / DIVISIONS</div>
         <div class="kpi-value mono">${ov.total_students} / ${ov.total_divisions}</div>
-        <div class="muted small">enrolled across configured sems</div>
+        <div class="muted small">enrolled in ${escapeHtml(state.overviewTerm)}</div>
       </div>
       <div class="kpi-box">
         <div class="eyebrow">OVERALL THEORY + LAB</div>
         <div class="kpi-value mono">${fmt(ov.overall_theory_hours)} + ${fmt(ov.overall_lab_hours)}</div>
-        <div class="muted small">weekly hours across FET</div>
+        <div class="muted small">weekly hours (${escapeHtml(state.overviewTerm)})</div>
       </div>
       <div class="kpi-box kpi-box-primary">
-        <div class="eyebrow">FET GRAND WEEKLY WORKLOAD</div>
+        <div class="eyebrow">FET GRAND WORKLOAD (${escapeHtml(state.overviewTerm.toUpperCase())})</div>
         <div class="kpi-value mono">${fmt(ov.overall_total_hours)}</div>
         <div class="muted small">total teaching hours / week</div>
       </div>
@@ -662,7 +965,7 @@
 
     const tbody = $("overview-tbody");
     if (!ov.latest_semesters.length) {
-      tbody.innerHTML = `<tr><td colspan="11" class="muted" style="text-align:center;padding:24px;">No semesters saved yet. Select a branch and save a semester calculation to populate this summary.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" class="muted" style="text-align:center;padding:24px;">No saved ${escapeHtml(state.overviewTerm)} semesters yet. Select a branch and save an ${escapeHtml(state.overviewTerm)} semester calculation.</td></tr>`;
       return;
     }
 
@@ -701,6 +1004,7 @@
       semester_number: state.selectedSemester,
       total_students: Number($("total-students").value || 0),
       division_capacity: Number($("division-capacity").value || 1),
+      min_new_division_students: Number($("min-new-div").value || 0),
       timeline_label: $("timeline-label").value.trim(),
       effective_date: $("effective-date").value,
       revision_note: $("revision-note").value.trim(),
@@ -801,6 +1105,7 @@
     $("calc-crumb-branch-btn").addEventListener("click", () => openBranchSemesters(state.selectedBranchId));
     $("tl-back-btn").addEventListener("click", goBack);
     $("curr-back-btn").addEventListener("click", goBack);
+    $("fac-back-btn").addEventListener("click", goBack);
     $("ov-back-btn").addEventListener("click", goBack);
 
     $("quick-sem-select").addEventListener("change", (e) => {
@@ -809,13 +1114,35 @@
 
     $("branch-search").addEventListener("input", renderBranchGrid);
 
-    document.querySelectorAll(".cat-tab").forEach((tab) => {
+    document.querySelectorAll("#branch-category-tabs .cat-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         state.selectedCategory = tab.dataset.cat;
-        document.querySelectorAll(".cat-tab").forEach((t) => {
+        document.querySelectorAll("#branch-category-tabs .cat-tab").forEach((t) => {
           t.classList.toggle("active", t === tab);
         });
         renderBranchGrid();
+      });
+    });
+
+    $("faculty-dept-search").addEventListener("input", renderFacultyMeta);
+
+    document.querySelectorAll("#faculty-category-tabs .fac-cat-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        state.facultyCategory = tab.dataset.facCat;
+        document.querySelectorAll("#faculty-category-tabs .fac-cat-tab").forEach((t) => {
+          t.classList.toggle("active", t === tab);
+        });
+        renderFacultyMeta();
+      });
+    });
+
+    document.querySelectorAll(".term-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.overviewTerm = btn.dataset.ovTerm;
+        document.querySelectorAll(".term-toggle-btn").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        loadOverview();
       });
     });
 
@@ -827,6 +1154,12 @@
 
     $("division-capacity").addEventListener("input", (e) => {
       state.divisionCapacity = Math.max(1, Number(e.target.value || 1));
+      markUnsaved();
+      renderCalculationOutputs();
+    });
+
+    $("min-new-div").addEventListener("input", (e) => {
+      state.minNewDiv = Math.max(0, Number(e.target.value || 0));
       markUnsaved();
       renderCalculationOutputs();
     });

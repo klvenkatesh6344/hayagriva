@@ -8,9 +8,20 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
-from backend.calculator import calculate_divisions, calculate_semester_workload, parse_subjects_csv
+from backend.calculator import (
+    calculate_divisions,
+    calculate_semester_workload,
+    get_semester_term,
+    parse_subjects_csv,
+)
 from backend.database import HayagrivaDatabase
-from backend.exporters import export_csv, export_pdf, export_xlsx
+from backend.exporters import (
+    export_csv,
+    export_faculty_pdf,
+    export_faculty_xlsx,
+    export_pdf,
+    export_xlsx,
+)
 
 
 SAMPLE_CSV = """SNO,Subjects,Theory Credits,Lab Credits,Lab Batches,Theory Teaching Hours,Lab Teaching Hours,Total Teaching Hours
@@ -27,10 +38,24 @@ class HayagrivaTests(unittest.TestCase):
         div = calculate_divisions(3000, 75)
         self.assertEqual(div["total_divisions"], 40)
         self.assertEqual(div["remainder_students"], 0)
+        self.assertFalse(div["packed_remainder"])
 
-        div_rem = calculate_divisions(185, 60)
-        self.assertEqual(div_rem["total_divisions"], 4)
-        self.assertEqual(div_rem["remainder_students"], 5)
+        # 3025 with capacity 75 -> 25 remainder (< 38 auto threshold), packed into 40 divisions
+        div_packed = calculate_divisions(3025, 75)
+        self.assertEqual(div_packed["total_divisions"], 40)
+        self.assertTrue(div_packed["packed_remainder"])
+        self.assertIn("25 × 76 + 15 × 75", div_packed["distribution_summary"])
+
+        # 3045 with capacity 75 -> 45 remainder (>= 38), opens 41st division
+        div_extra = calculate_divisions(3045, 75)
+        self.assertEqual(div_extra["total_divisions"], 41)
+        self.assertFalse(div_extra["packed_remainder"])
+
+    def test_semester_terms(self) -> None:
+        self.assertEqual(get_semester_term(1), "Odd Term")
+        self.assertEqual(get_semester_term(3), "Odd Term")
+        self.assertEqual(get_semester_term(2), "Even Term")
+        self.assertEqual(get_semester_term(8), "Even Term")
 
     def test_semester_workload_matches_rules_and_example(self) -> None:
         subjects = parse_subjects_csv(SAMPLE_CSV)
@@ -107,6 +132,66 @@ class HayagrivaTests(unittest.TestCase):
 
             csv_bytes = export_csv(snap)
             self.assertIn(b"Data Structure Algorithms", csv_bytes)
+
+            # Save an Even Term semester too and verify Odd vs Even FET Overview filtering
+            db.save_snapshot(
+                branch_id=cse["id"],
+                semester_number=4,
+                total_students=1500,
+                division_capacity=75,
+                subjects=parse_subjects_csv(SAMPLE_CSV),
+                timeline_label="AY 2026-27 Even",
+                effective_date="2026-12-01",
+            )
+            odd_ov = db.get_fet_overview("Odd Term")
+            even_ov = db.get_fet_overview("Even Term")
+            self.assertEqual(odd_ov["configured_branch_semesters"], 1)
+            self.assertEqual(odd_ov["overall_total_hours"], 1240)
+            self.assertEqual(even_ov["configured_branch_semesters"], 1)
+            self.assertEqual(even_ov["overall_total_hours"], 620)
+
+    def test_faculty_meta_crud(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = HayagrivaDatabase(Path(tmp))
+            cse = db.list_branches()[0]
+            created = db.create_faculty(
+                branch_id=cse["id"],
+                designation="Professor",
+                name="Dr. A. Mehta",
+                mis_id="PUFET001",
+                workload_hours=14,
+                remarks="DSA Lead",
+            )
+            self.assertEqual(created["designation"], "Professor")
+            self.assertEqual(len(db.list_faculty(cse["id"])), 1)
+
+            updated = db.update_faculty(
+                faculty_id=created["id"],
+                designation="Associate Professor",
+                name="Dr. A. Mehta",
+                mis_id="PUFET001",
+                workload_hours=18,
+                remarks="Updated load",
+            )
+            self.assertIsNotNone(updated)
+            self.assertEqual(updated["workload_hours"], 18)
+
+            fac_xlsx = export_faculty_xlsx(cse, db.list_faculty(cse["id"]))
+            with zipfile.ZipFile(BytesIO(fac_xlsx), "r") as zf:
+                self.assertIn("xl/worksheets/sheet1.xml", zf.namelist())
+                sheet_txt = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                self.assertIn("PUFET001", sheet_txt)
+                self.assertIn("Dr. A. Mehta", sheet_txt)
+
+            fac_pdf = export_faculty_pdf(cse, db.list_faculty(cse["id"]))
+            self.assertTrue(fac_pdf.startswith(b"%PDF-1.4"))
+            self.assertIn(b"PUFET001", fac_pdf)
+            self.assertIn(b"Dr. A. Mehta", fac_pdf)
+            self.assertIn(b"18 hrs", fac_pdf)
+            self.assertIn(b"%%EOF", fac_pdf)
+
+            self.assertTrue(db.delete_faculty(created["id"]))
+            self.assertEqual(len(db.list_faculty(cse["id"])), 0)
 
 
 if __name__ == "__main__":

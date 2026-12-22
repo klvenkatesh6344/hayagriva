@@ -1034,6 +1034,148 @@ input:focus, select:focus, textarea:focus {
   gap: 12px;
 }
 
+/* ---------------- Term Badges, Overview Toggle & Faculty Meta ---------------- */
+.term-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.term-badge.odd {
+  background: var(--maroon-soft);
+  color: var(--maroon);
+  border: 1px solid rgba(227, 30, 60, 0.25);
+}
+
+.term-badge.even {
+  background: #edf3fb;
+  color: var(--navy);
+  border: 1px solid #c3d5ee;
+}
+
+.overview-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.term-toggle {
+  display: inline-flex;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.term-toggle-btn {
+  border: 0;
+  background: transparent;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.term-toggle-btn.active {
+  background: var(--maroon);
+  color: #fff;
+}
+
+.faculty-dept-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.faculty-dept-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--maroon);
+  border-radius: 10px;
+  padding: 18px 20px;
+}
+
+.faculty-dept-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.faculty-dept-head h3 {
+  font-family: var(--serif);
+  margin: 4px 0 2px;
+  font-size: 1.12rem;
+}
+
+.faculty-stats-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.fac-pill {
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: var(--ink-muted);
+}
+
+.fac-pill strong {
+  color: var(--ink);
+  font-family: var(--mono);
+}
+
+.faculty-form-box {
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 12px 0 14px;
+}
+
+.faculty-form-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1.2fr 0.9fr 0.8fr 1.3fr;
+  gap: 10px;
+  align-items: end;
+}
+
+.faculty-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (max-width: 960px) {
+  .faculty-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .faculty-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---------------- Footer, Modal & Toast ---------------- */
 .site-footer {
   border-top: 1px solid var(--border);

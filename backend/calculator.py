@@ -20,41 +20,92 @@ def _clean_num(value: Any, default: float = 0.0, allow_float: bool = True) -> fl
     return int(num) if num.is_integer() else round(num, 2)
 
 
-def calculate_divisions(total_students: int, division_capacity: int) -> dict[str, Any]:
-    """Divide enrolled students into divisions of given capacity."""
+def get_semester_term(semester_number: int) -> str:
+    """Return 'Odd Term' for odd semesters (1,3,5,7...) and 'Even Term' for even semesters (2,4,6,8...)."""
+    return "Odd Term" if int(semester_number) % 2 == 1 else "Even Term"
+
+
+def calculate_divisions(
+    total_students: int,
+    division_capacity: int,
+    min_new_division_students: int | None = None,
+) -> dict[str, Any]:
+    """Divide enrolled students into divisions with smart packing for small remainders.
+
+    If remaining students after filling full divisions are fewer than
+    `min_new_division_students` (defaults to 50% of division capacity), pack them
+    evenly into the existing divisions instead of opening a tiny extra division.
+    """
     students = int(_clean_num(total_students, 0, allow_float=False))
     capacity = int(_clean_num(division_capacity, 1, allow_float=False))
     if capacity <= 0:
         raise ValueError("Division capacity must be greater than 0.")
 
+    auto_threshold = math.ceil(capacity * 0.5)
+    threshold = (
+        int(_clean_num(min_new_division_students, auto_threshold, allow_float=False))
+        if min_new_division_students not in (None, "", 0)
+        else auto_threshold
+    )
+    threshold = max(1, min(capacity, threshold))
+
     if students == 0:
         return {
             "total_students": 0,
             "division_capacity": capacity,
+            "min_new_division_students": threshold,
             "total_divisions": 0,
             "full_divisions": 0,
             "remainder_students": 0,
+            "packed_remainder": False,
             "distribution_summary": "0 students enrolled",
         }
 
-    total_divisions = math.ceil(students / capacity)
-    full_divisions = students // capacity
+    if students <= capacity:
+        return {
+            "total_students": students,
+            "division_capacity": capacity,
+            "min_new_division_students": threshold,
+            "total_divisions": 1,
+            "full_divisions": 1 if students == capacity else 0,
+            "remainder_students": 0 if students == capacity else students,
+            "packed_remainder": False,
+            "distribution_summary": f"1 division × {students} students",
+        }
+
+    base_divs = students // capacity
     remainder = students % capacity
+    packed_remainder = False
 
     if remainder == 0:
-        summary = f"{total_divisions} divisions × {capacity} students"
+        total_divisions = base_divs
+    elif remainder < threshold:
+        total_divisions = base_divs
+        packed_remainder = True
     else:
+        total_divisions = base_divs + 1
+
+    avg_floor = students // total_divisions
+    extra_count = students % total_divisions
+    if extra_count == 0:
+        summary = f"{total_divisions} divisions × {avg_floor} students"
+    else:
+        low_count = total_divisions - extra_count
         summary = (
             f"{total_divisions} divisions "
-            f"({full_divisions} × {capacity} + 1 × {remainder} students)"
+            f"({extra_count} × {avg_floor + 1} + {low_count} × {avg_floor} students)"
         )
+    if packed_remainder:
+        summary += f" • packed {remainder} remainder"
 
     return {
         "total_students": students,
         "division_capacity": capacity,
+        "min_new_division_students": threshold,
         "total_divisions": total_divisions,
-        "full_divisions": full_divisions,
+        "full_divisions": base_divs,
         "remainder_students": remainder,
+        "packed_remainder": packed_remainder,
         "distribution_summary": summary,
     }
 
@@ -118,9 +169,14 @@ def calculate_semester_workload(
     total_students: int,
     division_capacity: int,
     subjects: list[dict[str, Any]],
+    min_new_division_students: int | None = None,
 ) -> dict[str, Any]:
     """Compute complete weekly workload metrics for a branch semester."""
-    division_info = calculate_divisions(total_students, division_capacity)
+    division_info = calculate_divisions(
+        total_students,
+        division_capacity,
+        min_new_division_students=min_new_division_students,
+    )
     total_divisions = division_info["total_divisions"]
 
     computed_subjects: list[dict[str, Any]] = []

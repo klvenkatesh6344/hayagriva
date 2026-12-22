@@ -10,7 +10,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from .calculator import calculate_semester_workload
+from .calculator import calculate_semester_workload, get_semester_term
+
+FACULTY_DESIGNATIONS: tuple[str, ...] = (
+    "Professor",
+    "Associate Professor",
+    "Assistant Professor",
+    "Technical Trainer",
+)
 
 DEFAULT_FET_BRANCHES: list[tuple[str, str, str, int, str, str]] = [
     ("CSE", "Computer Science & Engineering", "Core computing, algorithms, systems, and software engineering", 8, "Computing & AI", "B.Tech"),
@@ -107,12 +114,14 @@ class HayagrivaDatabase:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     branch_id INTEGER NOT NULL,
                     semester_number INTEGER NOT NULL,
+                    term_type TEXT NOT NULL DEFAULT 'Odd Term',
                     timeline_label TEXT NOT NULL,
                     effective_date TEXT NOT NULL,
                     revision_note TEXT NOT NULL DEFAULT '',
                     curriculum_ref_id INTEGER NULL,
                     total_students INTEGER NOT NULL,
                     division_capacity INTEGER NOT NULL,
+                    min_new_division_students INTEGER NOT NULL DEFAULT 0,
                     total_divisions INTEGER NOT NULL,
                     per_div_theory_hours REAL NOT NULL,
                     per_div_lab_hours REAL NOT NULL,
@@ -123,6 +132,19 @@ class HayagrivaDatabase:
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE,
                     FOREIGN KEY (curriculum_ref_id) REFERENCES curriculum_refs(id) ON DELETE SET NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS faculty_members (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    branch_id INTEGER NOT NULL,
+                    designation TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    mis_id TEXT NOT NULL,
+                    workload_hours REAL NOT NULL DEFAULT 0,
+                    remarks TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE CASCADE
                 );
 
                 CREATE TABLE IF NOT EXISTS snapshot_subjects (
@@ -145,6 +167,9 @@ class HayagrivaDatabase:
 
                 CREATE INDEX IF NOT EXISTS idx_snapshots_branch_sem
                     ON workload_snapshots(branch_id, semester_number, effective_date DESC, id DESC);
+
+                CREATE INDEX IF NOT EXISTS idx_faculty_branch
+                    ON faculty_members(branch_id, id DESC);
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(branches)").fetchall()}
@@ -152,6 +177,13 @@ class HayagrivaDatabase:
                 conn.execute("ALTER TABLE branches ADD COLUMN category TEXT NOT NULL DEFAULT 'Computing & AI'")
             if "programme_level" not in cols:
                 conn.execute("ALTER TABLE branches ADD COLUMN programme_level TEXT NOT NULL DEFAULT 'B.Tech'")
+
+            snap_cols = {r["name"] for r in conn.execute("PRAGMA table_info(workload_snapshots)").fetchall()}
+            if "min_new_division_students" not in snap_cols:
+                conn.execute("ALTER TABLE workload_snapshots ADD COLUMN min_new_division_students INTEGER NOT NULL DEFAULT 0")
+            if "term_type" not in snap_cols:
+                conn.execute("ALTER TABLE workload_snapshots ADD COLUMN term_type TEXT NOT NULL DEFAULT 'Odd Term'")
+                conn.execute("UPDATE workload_snapshots SET term_type = CASE WHEN semester_number % 2 = 1 THEN 'Odd Term' ELSE 'Even Term' END")
 
     def _seed_branches(self) -> None:
         now = utc_now_iso()
@@ -231,6 +263,116 @@ class HayagrivaDatabase:
                 raise ValueError("Built-in FET branches cannot be deleted.")
             conn.execute("DELETE FROM branches WHERE id = ?", (branch_id,))
             return True
+
+    def list_faculty(self, branch_id: int | None = None) -> list[dict[str, Any]]:
+        query = """
+            SELECT f.*,
+                   b.code AS branch_code,
+                   b.name AS branch_name,
+                   b.category AS branch_category
+            FROM faculty_members f
+            JOIN branches b ON b.id = f.branch_id
+            WHERE 1=1
+        """
+        params: list[Any] = []
+        if branch_id is not None:
+            query += " AND f.branch_id = ?"
+            params.append(int(branch_id))
+        query += " ORDER BY b.id ASC, f.id DESC"
+        with self.connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_faculty(
+        self,
+        branch_id: int,
+        designation: str,
+        name: str,
+        mis_id: str,
+        workload_hours: float = 0.0,
+        remarks: str = "",
+    ) -> dict[str, Any]:
+        branch = self.get_branch(branch_id)
+        if not branch:
+            raise ValueError(f"Department branch id {branch_id} not found.")
+        clean_desig = designation.strip()
+        if clean_desig not in FACULTY_DESIGNATIONS:
+            raise ValueError(f"Designation must be one of: {', '.join(FACULTY_DESIGNATIONS)}")
+        clean_name = name.strip()
+        clean_mis = mis_id.strip().upper()
+        if not clean_name or not clean_mis:
+            raise ValueError("Faculty Name and MIS ID are required.")
+        hours = float(workload_hours or 0)
+        if hours < 0:
+            raise ValueError("Workload hours must be non-negative.")
+
+        now = utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO faculty_members (
+                    branch_id, designation, name, mis_id, workload_hours, remarks, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (branch_id, clean_desig, clean_name, clean_mis, round(hours, 2), remarks.strip(), now, now),
+            )
+            row = conn.execute(
+                """
+                SELECT f.*, b.code AS branch_code, b.name AS branch_name, b.category AS branch_category
+                FROM faculty_members f
+                JOIN branches b ON b.id = f.branch_id
+                WHERE f.id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+            return dict(row)
+
+    def update_faculty(
+        self,
+        faculty_id: int,
+        designation: str,
+        name: str,
+        mis_id: str,
+        workload_hours: float = 0.0,
+        remarks: str = "",
+    ) -> dict[str, Any] | None:
+        clean_desig = designation.strip()
+        if clean_desig not in FACULTY_DESIGNATIONS:
+            raise ValueError(f"Designation must be one of: {', '.join(FACULTY_DESIGNATIONS)}")
+        clean_name = name.strip()
+        clean_mis = mis_id.strip().upper()
+        if not clean_name or not clean_mis:
+            raise ValueError("Faculty Name and MIS ID are required.")
+        hours = float(workload_hours or 0)
+        if hours < 0:
+            raise ValueError("Workload hours must be non-negative.")
+        now = utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE faculty_members
+                SET designation = ?, name = ?, mis_id = ?, workload_hours = ?, remarks = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (clean_desig, clean_name, clean_mis, round(hours, 2), remarks.strip(), now, faculty_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                """
+                SELECT f.*, b.code AS branch_code, b.name AS branch_name, b.category AS branch_category
+                FROM faculty_members f
+                JOIN branches b ON b.id = f.branch_id
+                WHERE f.id = ?
+                """,
+                (faculty_id,),
+            ).fetchone()
+            return dict(row)
+
+    def delete_faculty(self, faculty_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM faculty_members WHERE id = ?", (faculty_id,))
+            return cur.rowcount > 0
 
     def save_curriculum_ref(
         self,
@@ -350,6 +492,7 @@ class HayagrivaDatabase:
         effective_date: str = "",
         revision_note: str = "",
         curriculum_ref_id: int | None = None,
+        min_new_division_students: int | None = None,
     ) -> dict[str, Any]:
         branch = self.get_branch(branch_id)
         if not branch:
@@ -358,11 +501,17 @@ class HayagrivaDatabase:
         if sem < 1 or sem > branch["total_semesters"]:
             raise ValueError(f"Semester must be between 1 and {branch['total_semesters']}.")
 
-        computed = calculate_semester_workload(total_students, division_capacity, subjects)
+        computed = calculate_semester_workload(
+            total_students,
+            division_capacity,
+            subjects,
+            min_new_division_students=min_new_division_students,
+        )
         div_info = computed["division_info"]
         totals = computed["totals"]
+        term_type = get_semester_term(sem)
 
-        clean_label = timeline_label.strip() or f"AY {datetime.now().year}-{str(datetime.now().year + 1)[-2:]}"
+        clean_label = timeline_label.strip() or f"AY {datetime.now().year}-{str(datetime.now().year + 1)[-2:]} • {term_type}"
         clean_date = effective_date.strip() or datetime.now().strftime("%Y-%m-%d")
         now = utc_now_iso()
 
@@ -377,22 +526,24 @@ class HayagrivaDatabase:
             cur = conn.execute(
                 """
                 INSERT INTO workload_snapshots (
-                    branch_id, semester_number, timeline_label, effective_date,
+                    branch_id, semester_number, term_type, timeline_label, effective_date,
                     revision_note, curriculum_ref_id, total_students, division_capacity,
-                    total_divisions, per_div_theory_hours, per_div_lab_hours,
+                    min_new_division_students, total_divisions, per_div_theory_hours, per_div_lab_hours,
                     per_div_total_hours, overall_theory_hours, overall_lab_hours,
                     overall_total_hours, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     branch_id,
                     sem,
+                    term_type,
                     clean_label,
                     clean_date,
                     revision_note.strip(),
                     curriculum_ref_id,
                     div_info["total_students"],
                     div_info["division_capacity"],
+                    div_info["min_new_division_students"],
                     div_info["total_divisions"],
                     totals["per_div_theory_hours"],
                     totals["per_div_lab_hours"],
@@ -519,12 +670,23 @@ class HayagrivaDatabase:
             )
             return cur.rowcount > 0
 
-    def get_fet_overview(self) -> dict[str, Any]:
-        """Aggregate the latest workload calculation across all FET branches and semesters."""
+    def get_fet_overview(self, term_type: str | None = None) -> dict[str, Any]:
+        """Aggregate the latest workload calculation across FET branches, optionally filtered by Odd/Even Term."""
+        clean_term = (term_type or "").strip()
+        term_filter_sql = ""
+        if clean_term.lower() in ("odd", "odd term"):
+            normalized_term = "Odd Term"
+            term_filter_sql = " AND (ws.semester_number % 2 = 1)"
+        elif clean_term.lower() in ("even", "even term"):
+            normalized_term = "Even Term"
+            term_filter_sql = " AND (ws.semester_number % 2 = 0)"
+        else:
+            normalized_term = "All Terms"
+
         with self.connect() as conn:
             branches = self.list_branches()
             latest_rows = conn.execute(
-                """
+                f"""
                 SELECT ws.*,
                        b.code AS branch_code,
                        b.name AS branch_name,
@@ -540,6 +702,7 @@ class HayagrivaDatabase:
                     ORDER BY ws2.effective_date DESC, ws2.id DESC
                     LIMIT 1
                 )
+                {term_filter_sql}
                 ORDER BY b.id ASC, ws.semester_number ASC
                 """
             ).fetchall()
@@ -553,6 +716,7 @@ class HayagrivaDatabase:
 
         return {
             "faculty": "FACULTY OF ENGINEERING AND TECHNOLOGY",
+            "term_type": normalized_term,
             "branch_count": len(branches),
             "configured_branch_semesters": len(latest_list),
             "total_students": total_students,
