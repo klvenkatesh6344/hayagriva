@@ -727,6 +727,7 @@ def _faculty_summary(members: list[dict[str, Any]]) -> dict[str, Any]:
         "Associate Professor": 0,
         "Assistant Professor": 0,
         "Technical Trainer": 0,
+        "Lecturer":0,
     }
     total_hours = 0.0
     for m in members:
@@ -765,10 +766,11 @@ def export_faculty_xlsx(branch: dict[str, Any], members: list[dict[str, Any]]) -
         ("Generated:", 3), (datetime.now().strftime("%d-%b-%Y %H:%M"), 0),
     ])
     add_row(5, [
-        ("Professors:", 3), (counts["Professor"], 6),
-        ("Associate Professors:", 3), (counts["Associate Professor"], 6),
-        ("Asst. Prof / Trainers:", 3), (f"{counts['Assistant Professor']} / {counts['Technical Trainer']}", 0),
-    ])
+    ("Professors:", 3), (counts["Professor"], 6),
+    ("Associate Professors:", 3), (counts["Associate Professor"], 6),
+    ("Asst. Prof / Trainers / Lecturers:", 3),
+    (f"{counts['Assistant Professor']} / {counts['Technical Trainer']} / {counts['Lecturer']}", 0),
+])
     rows_xml.append('<row r="6"></row>')
 
     headers = [
