@@ -270,6 +270,9 @@ _DESIGNATION_ALIASES: dict[str, str] = {
     "tech trainer": "Technical Trainer",
     "trainer": "Technical Trainer",
     "lab trainer": "Technical Trainer",
+    "lect": "Lecturer",
+    "lect.": "Lecturer",
+    
 }
 
 
@@ -280,7 +283,7 @@ def normalize_faculty_designation(raw: str) -> str:
         return _DESIGNATION_ALIASES[cleaned]
     raise ValueError(
         f"Unrecognized designation {raw!r}. Expected Professor, Associate Professor, "
-        "Assistant Professor, or Technical Trainer."
+        "Assistant Professor, or Technical Trainer, or Lecturer."
     )
 
 
