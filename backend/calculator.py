@@ -271,6 +271,7 @@ _DESIGNATION_ALIASES: dict[str, str] = {
     "trainer": "Technical Trainer",
     "lab trainer": "Technical Trainer",
     "lect": "Lecturer",
+    "lecturer": "Lecturer",
     "lect.": "Lecturer",
     
 }
