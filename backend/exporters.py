@@ -914,7 +914,7 @@ def export_faculty_pdf(branch: dict[str, Any], members: list[dict[str, Any]]) ->
         cmds.append(f"BT /F2 8.5 Tf {mid_x + 12:.1f} {y_r} Td ({_pdf_escape(tot_line)}) Tj ET")
         y_r -= 13
         desig_line_1 = f"Professors: {counts['Professor']}   |   Associate Professors: {counts['Associate Professor']}"
-        desig_line_2 = f"Assistant Professors: {counts['Assistant Professor']}   |   Technical Trainers: {counts['Technical Trainer']}"
+        desig_line_2 = f"Assistant Professors: {counts['Assistant Professor']}   |   Technical Trainers: {counts['Technical Trainer'] | Lecturers: {counts['Lecturer']}"
         cmds.append(f"BT /F1 8.5 Tf {mid_x + 12:.1f} {y_r} Td ({_pdf_escape(desig_line_1)}) Tj ET")
         y_r -= 12
         cmds.append(f"BT /F1 8.5 Tf {mid_x + 12:.1f} {y_r} Td ({_pdf_escape(desig_line_2)}) Tj ET")
