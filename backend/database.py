@@ -17,6 +17,7 @@ FACULTY_DESIGNATIONS: tuple[str, ...] = (
     "Associate Professor",
     "Assistant Professor",
     "Technical Trainer",
+    "Lecturer",
 )
 
 DEFAULT_FET_BRANCHES: list[tuple[str, str, str, int, str, str]] = [
