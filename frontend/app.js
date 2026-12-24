@@ -14,6 +14,7 @@
     "Associate Professor",
     "Assistant Professor",
     "Technical Trainer",
+    "Lecturer",
   ];
 
   function getSemesterTerm(sem) {
