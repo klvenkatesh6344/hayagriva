@@ -283,6 +283,26 @@ class HayagrivaDatabase:
             rows = conn.execute(query, params).fetchall()
             return [dict(r) for r in rows]
 
+    def _validate_faculty_fields(
+        self,
+        designation: str,
+        name: str,
+        mis_id: str,
+        workload_hours: float,
+        remarks: str,
+    ) -> tuple[str, str, str, float, str]:
+        clean_desig = designation.strip()
+        if clean_desig not in FACULTY_DESIGNATIONS:
+            raise ValueError(f"Designation must be one of: {', '.join(FACULTY_DESIGNATIONS)}")
+        clean_name = name.strip()
+        clean_mis = mis_id.strip().upper()
+        if not clean_name or not clean_mis:
+            raise ValueError("Faculty Name and MIS ID are required.")
+        hours = float(workload_hours or 0)
+        if hours < 0:
+            raise ValueError("Workload hours must be non-negative.")
+        return clean_desig, clean_name, clean_mis, round(hours, 2), remarks.strip()
+
     def create_faculty(
         self,
         branch_id: int,
@@ -295,16 +315,9 @@ class HayagrivaDatabase:
         branch = self.get_branch(branch_id)
         if not branch:
             raise ValueError(f"Department branch id {branch_id} not found.")
-        clean_desig = designation.strip()
-        if clean_desig not in FACULTY_DESIGNATIONS:
-            raise ValueError(f"Designation must be one of: {', '.join(FACULTY_DESIGNATIONS)}")
-        clean_name = name.strip()
-        clean_mis = mis_id.strip().upper()
-        if not clean_name or not clean_mis:
-            raise ValueError("Faculty Name and MIS ID are required.")
-        hours = float(workload_hours or 0)
-        if hours < 0:
-            raise ValueError("Workload hours must be non-negative.")
+        clean_desig, clean_name, clean_mis, hours, clean_remarks = self._validate_faculty_fields(
+            designation, name, mis_id, workload_hours, remarks
+        )
 
         now = utc_now_iso()
         with self.connect() as conn:
@@ -314,7 +327,7 @@ class HayagrivaDatabase:
                     branch_id, designation, name, mis_id, workload_hours, remarks, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (branch_id, clean_desig, clean_name, clean_mis, round(hours, 2), remarks.strip(), now, now),
+                (branch_id, clean_desig, clean_name, clean_mis, hours, clean_remarks, now, now),
             )
             row = conn.execute(
                 """
@@ -327,6 +340,55 @@ class HayagrivaDatabase:
             ).fetchone()
             return dict(row)
 
+    def bulk_create_faculty(
+        self,
+        branch_id: int,
+        members: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Insert multiple validated faculty records for a department atomically."""
+        branch = self.get_branch(branch_id)
+        if not branch:
+            raise ValueError(f"Department branch id {branch_id} not found.")
+        if not members:
+            raise ValueError("No faculty rows provided to import.")
+
+        validated = [
+            self._validate_faculty_fields(
+                str(m.get("designation", "")),
+                str(m.get("name", "")),
+                str(m.get("mis_id", "")),
+                float(m.get("workload_hours", 0) or 0),
+                str(m.get("remarks", "")),
+            )
+            for m in members
+        ]
+        now = utc_now_iso()
+        inserted_ids: list[int] = []
+        with self.connect() as conn:
+            for clean_desig, clean_name, clean_mis, hours, clean_remarks in validated:
+                cur = conn.execute(
+                    """
+                    INSERT INTO faculty_members (
+                        branch_id, designation, name, mis_id, workload_hours, remarks, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (branch_id, clean_desig, clean_name, clean_mis, hours, clean_remarks, now, now),
+                )
+                inserted_ids.append(int(cur.lastrowid))
+
+            placeholders = ",".join("?" for _ in inserted_ids)
+            rows = conn.execute(
+                f"""
+                SELECT f.*, b.code AS branch_code, b.name AS branch_name, b.category AS branch_category
+                FROM faculty_members f
+                JOIN branches b ON b.id = f.branch_id
+                WHERE f.id IN ({placeholders})
+                ORDER BY f.id DESC
+                """,
+                inserted_ids,
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def update_faculty(
         self,
         faculty_id: int,
@@ -336,16 +398,9 @@ class HayagrivaDatabase:
         workload_hours: float = 0.0,
         remarks: str = "",
     ) -> dict[str, Any] | None:
-        clean_desig = designation.strip()
-        if clean_desig not in FACULTY_DESIGNATIONS:
-            raise ValueError(f"Designation must be one of: {', '.join(FACULTY_DESIGNATIONS)}")
-        clean_name = name.strip()
-        clean_mis = mis_id.strip().upper()
-        if not clean_name or not clean_mis:
-            raise ValueError("Faculty Name and MIS ID are required.")
-        hours = float(workload_hours or 0)
-        if hours < 0:
-            raise ValueError("Workload hours must be non-negative.")
+        clean_desig, clean_name, clean_mis, hours, clean_remarks = self._validate_faculty_fields(
+            designation, name, mis_id, workload_hours, remarks
+        )
         now = utc_now_iso()
         with self.connect() as conn:
             cur = conn.execute(
@@ -354,7 +409,7 @@ class HayagrivaDatabase:
                 SET designation = ?, name = ?, mis_id = ?, workload_hours = ?, remarks = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (clean_desig, clean_name, clean_mis, round(hours, 2), remarks.strip(), now, faculty_id),
+                (clean_desig, clean_name, clean_mis, hours, clean_remarks, now, faculty_id),
             )
             if cur.rowcount == 0:
                 return None

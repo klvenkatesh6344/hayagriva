@@ -772,6 +772,10 @@
             <span class="fac-pill">Assoc: <strong>${countByDesig["Associate Professor"]}</strong></span>
             <span class="fac-pill">Asst: <strong>${countByDesig["Assistant Professor"]}</strong></span>
             <span class="fac-pill">Trainer: <strong>${countByDesig["Technical Trainer"]}</strong></span>
+            <label class="btn btn-outline btn-sm file-trigger" title="CSV columns: Designation, Name, MIS ID, Workload Hours, Remarks">
+              Import CSV
+              <input type="file" accept=".csv,text/csv" data-import-fac-csv="${b.id}" hidden>
+            </label>
             <a class="btn btn-outline btn-sm" href="/api/faculty/export/pdf?branch_id=${b.id}" download>Download PDF</a>
             <a class="btn btn-outline btn-sm" href="/api/faculty/export/xlsx?branch_id=${b.id}" download>Download Excel</a>
             <button class="btn btn-primary btn-sm" type="button" data-toggle-fac-form="${b.id}">
@@ -928,6 +932,27 @@
         await api(`/api/faculty/${facId}`, { method: "DELETE" });
         showToast("Faculty member removed.");
         await loadFacultyMeta();
+      });
+    });
+
+    grid.querySelectorAll("[data-import-fac-csv]").forEach((input) => {
+      input.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        const bId = Number(input.dataset.importFacCsv);
+        if (!file) return;
+        try {
+          const csvText = await file.text();
+          const res = await api("/api/faculty/import-csv", {
+            method: "POST",
+            body: JSON.stringify({ branch_id: bId, csv_text: csvText }),
+          });
+          showToast(`Imported ${res.imported_count} faculty member(s) from ${file.name}.`);
+          await loadFacultyMeta();
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          e.target.value = "";
+        }
       });
     });
   }

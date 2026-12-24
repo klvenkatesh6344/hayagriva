@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .agent_bridge import AgentBridge
-from .calculator import calculate_semester_workload, parse_subjects_csv
+from .calculator import calculate_semester_workload, parse_faculty_csv, parse_subjects_csv
 from .database import HayagrivaDatabase
 from .exporters import (
     export_csv,
@@ -323,6 +323,16 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                         remarks=str(data.get("remarks", "")),
                     )
                     self._send_json(HTTPStatus.CREATED, {"member": created_fac})
+                    return
+
+                if path == "/api/faculty/import-csv":
+                    b_id = int(data["branch_id"])
+                    parsed_rows = parse_faculty_csv(str(data.get("csv_text", "")))
+                    created_list = ctx.db.bulk_create_faculty(b_id, parsed_rows)
+                    self._send_json(
+                        HTTPStatus.CREATED,
+                        {"imported_count": len(created_list), "faculty": created_list},
+                    )
                     return
 
                 if path == "/api/curriculum":

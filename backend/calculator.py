@@ -248,3 +248,130 @@ def parse_subjects_csv(csv_text: str) -> list[dict[str, Any]]:
     if not normalized_rows:
         raise ValueError("No valid subject rows found in CSV.")
     return normalized_rows
+
+
+_DESIGNATION_ALIASES: dict[str, str] = {
+    "professor": "Professor",
+    "prof": "Professor",
+    "prof.": "Professor",
+    "associate professor": "Associate Professor",
+    "assoc professor": "Associate Professor",
+    "assoc. professor": "Associate Professor",
+    "assoc prof": "Associate Professor",
+    "assoc. prof": "Associate Professor",
+    "assoc. prof.": "Associate Professor",
+    "assistant professor": "Assistant Professor",
+    "asst professor": "Assistant Professor",
+    "asst. professor": "Assistant Professor",
+    "asst prof": "Assistant Professor",
+    "asst. prof": "Assistant Professor",
+    "asst. prof.": "Assistant Professor",
+    "technical trainer": "Technical Trainer",
+    "tech trainer": "Technical Trainer",
+    "trainer": "Technical Trainer",
+    "lab trainer": "Technical Trainer",
+}
+
+
+def normalize_faculty_designation(raw: str) -> str:
+    """Normalize designation text or common abbreviations to an official designation."""
+    cleaned = " ".join(str(raw or "").strip().lower().split())
+    if cleaned in _DESIGNATION_ALIASES:
+        return _DESIGNATION_ALIASES[cleaned]
+    raise ValueError(
+        f"Unrecognized designation {raw!r}. Expected Professor, Associate Professor, "
+        "Assistant Professor, or Technical Trainer."
+    )
+
+
+def parse_faculty_csv(csv_text: str) -> list[dict[str, Any]]:
+    """Parse faculty member rows from an uploaded CSV string for a department."""
+    cleaned_text = csv_text.lstrip("\ufeff").strip()
+    if not cleaned_text:
+        raise ValueError("CSV file is empty.")
+    reader = csv.DictReader(io.StringIO(cleaned_text))
+    if not reader.fieldnames:
+        raise ValueError("CSV appears to be missing a header row.")
+
+    parsed_rows: list[dict[str, Any]] = []
+    for row_idx, row in enumerate(reader, start=2):
+        lowered = {
+            (k or "").strip().lstrip("\ufeff").lower(): (v or "").strip()
+            for k, v in row.items()
+            if k is not None
+        }
+        if not any(lowered.values()):
+            continue
+
+        raw_desig = (
+            lowered.get("designation")
+            or lowered.get("role")
+            or lowered.get("post")
+            or lowered.get("cadre")
+            or lowered.get("position")
+            or ""
+        )
+        name = (
+            lowered.get("name")
+            or lowered.get("faculty name")
+            or lowered.get("faculty_name")
+            or lowered.get("full name")
+            or lowered.get("full_name")
+            or ""
+        )
+        mis_id = (
+            lowered.get("mis id")
+            or lowered.get("mis_id")
+            or lowered.get("mis")
+            or lowered.get("emp id")
+            or lowered.get("emp_id")
+            or lowered.get("employee id")
+            or lowered.get("staff id")
+            or lowered.get("id")
+            or ""
+        )
+        raw_hours = (
+            lowered.get("workload hours")
+            or lowered.get("workload_hours")
+            or lowered.get("no. of hours workload")
+            or lowered.get("no of hours workload")
+            or lowered.get("workload")
+            or lowered.get("hours/week")
+            or lowered.get("hours")
+            or lowered.get("hrs")
+            or "0"
+        )
+        remarks = (
+            lowered.get("remarks")
+            or lowered.get("remark")
+            or lowered.get("notes")
+            or lowered.get("note")
+            or lowered.get("comments")
+            or ""
+        )
+
+        if not name or not mis_id:
+            raise ValueError(f"CSV row {row_idx}: Faculty Name and MIS ID are required.")
+        try:
+            designation = normalize_faculty_designation(raw_desig)
+        except ValueError as exc:
+            raise ValueError(f"CSV row {row_idx}: {exc}") from exc
+
+        try:
+            hours = _clean_num(raw_hours, 0.0, allow_float=True)
+        except ValueError as exc:
+            raise ValueError(f"CSV row {row_idx}: Invalid workload hours ({exc}).") from exc
+
+        parsed_rows.append(
+            {
+                "designation": designation,
+                "name": name,
+                "mis_id": mis_id.upper(),
+                "workload_hours": float(hours),
+                "remarks": remarks,
+            }
+        )
+
+    if not parsed_rows:
+        raise ValueError("No valid faculty rows found in CSV.")
+    return parsed_rows

@@ -12,6 +12,7 @@ from backend.calculator import (
     calculate_divisions,
     calculate_semester_workload,
     get_semester_term,
+    parse_faculty_csv,
     parse_subjects_csv,
 )
 from backend.database import HayagrivaDatabase
@@ -192,6 +193,29 @@ class HayagrivaTests(unittest.TestCase):
 
             self.assertTrue(db.delete_faculty(created["id"]))
             self.assertEqual(len(db.list_faculty(cse["id"])), 0)
+
+    def test_faculty_csv_import(self) -> None:
+        csv_data = (
+            "\ufeffDesignation,Name,MIS ID,Workload Hours,Remarks\n"
+            "Prof.,Dr. K. Shah,pufet101,12,HOD\n"
+            "Assoc. Prof.,Dr. N. Desai,pufet102,16,OS Coordinator\n"
+            "Asst. Prof.,Prof. R. Verma,pufet103,18,DSA Lab\n"
+            "Trainer,Mr. S. Joshi,pufet104,22,Python & Cloud Lab\n"
+        )
+        parsed = parse_faculty_csv(csv_data)
+        self.assertEqual(len(parsed), 4)
+        self.assertEqual(parsed[0]["designation"], "Professor")
+        self.assertEqual(parsed[1]["designation"], "Associate Professor")
+        self.assertEqual(parsed[2]["designation"], "Assistant Professor")
+        self.assertEqual(parsed[3]["designation"], "Technical Trainer")
+        self.assertEqual(parsed[0]["mis_id"], "PUFET101")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = HayagrivaDatabase(Path(tmp))
+            cse = db.list_branches()[0]
+            created_list = db.bulk_create_faculty(cse["id"], parsed)
+            self.assertEqual(len(created_list), 4)
+            self.assertEqual(len(db.list_faculty(cse["id"])), 4)
 
 
 if __name__ == "__main__":
