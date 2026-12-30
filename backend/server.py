@@ -394,6 +394,35 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
             path = urlparse(self.path).path
             try:
                 data = self._read_json_body()
+                m_snap = re.fullmatch(r"/api/snapshots/(\d+)", path)
+                if m_snap:
+                    updated_snap = ctx.db.update_snapshot(
+                        snapshot_id=int(m_snap.group(1)),
+                        branch_id=int(data["branch_id"]),
+                        semester_number=int(data["semester_number"]),
+                        total_students=int(data.get("total_students", 0)),
+                        division_capacity=int(data.get("division_capacity", 60)),
+                        subjects=list(data.get("subjects") or []),
+                        timeline_label=str(data.get("timeline_label", "")),
+                        effective_date=str(data.get("effective_date", "")),
+                        revision_note=str(data.get("revision_note", "")),
+                        curriculum_ref_id=(
+                            int(data["curriculum_ref_id"])
+                            if data.get("curriculum_ref_id")
+                            else None
+                        ),
+                        min_new_division_students=(
+                            int(data["min_new_division_students"])
+                            if data.get("min_new_division_students") not in (None, "", 0)
+                            else None
+                        ),
+                    )
+                    if not updated_snap:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Snapshot not found."})
+                        return
+                    self._send_json(HTTPStatus.OK, {"snapshot": updated_snap})
+                    return
+
                 m_fac = re.fullmatch(r"/api/faculty/(\d+)", path)
                 if m_fac:
                     updated = ctx.db.update_faculty(

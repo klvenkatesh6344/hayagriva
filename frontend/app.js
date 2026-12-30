@@ -321,6 +321,7 @@
     if (res.snapshot) {
       applySnapshotToForm(res.snapshot);
     } else {
+      state.loadedSnapshotId = null;
       state.timelineLabel = defaultTimelineForSem(sem);
       markUnsaved();
       syncFormInputs();
@@ -408,7 +409,7 @@
       const batches = Math.max(0, Math.round(Number(s.lab_batches) || 0));
 
       const thDiv = tc * 1;
-      const labDiv = lc * 2 * batches;
+      const labDiv = lc * 1 * batches;
       const totDiv = thDiv + labDiv;
 
       return {
@@ -548,18 +549,32 @@
     $("kpi-overall-total").textContent = fmt(t.overallTotal);
   }
 
-  function markUnsaved() {
-    state.loadedSnapshotId = null;
+  function syncSaveControlUI(isDirty) {
     const badge = $("snapshot-badge");
-    badge.textContent = "Unsaved Draft";
-    badge.className = "status-badge draft";
+    const saveBtn = $("save-snapshot-btn");
+    if (state.loadedSnapshotId) {
+      if (isDirty) {
+        badge.textContent = `Editing Snapshot #${state.loadedSnapshotId} (Unsaved edits)`;
+        badge.className = "status-badge draft";
+      } else {
+        badge.textContent = `Saved Snapshot #${state.loadedSnapshotId}`;
+        badge.className = "status-badge saved";
+      }
+      if (saveBtn) saveBtn.textContent = `Update Existing Calculation (#${state.loadedSnapshotId})`;
+    } else {
+      badge.textContent = "Unsaved Draft";
+      badge.className = "status-badge draft";
+      if (saveBtn) saveBtn.textContent = "Save Calculation to Timeline";
+    }
+  }
+
+  function markUnsaved() {
+    syncSaveControlUI(true);
   }
 
   function markSaved(snapshot) {
     state.loadedSnapshotId = snapshot.id;
-    const badge = $("snapshot-badge");
-    badge.textContent = `Saved Snapshot #${snapshot.id}`;
-    badge.className = "status-badge saved";
+    syncSaveControlUI(false);
   }
 
   /* ---------------- Curriculum References ---------------- */
@@ -1307,12 +1322,19 @@
           showToast("Please add at least one subject with a name.");
           return;
         }
-        const res = await api("/api/snapshots", {
-          method: "POST",
+        const isUpdate = Boolean(state.loadedSnapshotId);
+        const url = isUpdate ? `/api/snapshots/${state.loadedSnapshotId}` : "/api/snapshots";
+        const method = isUpdate ? "PUT" : "POST";
+        const res = await api(url, {
+          method,
           body: JSON.stringify(payload),
         });
         markSaved(res.snapshot);
-        showToast(`Saved to timeline (Snapshot #${res.snapshot.id})`);
+        showToast(
+          isUpdate
+            ? `Updated existing calculation (Snapshot #${res.snapshot.id})`
+            : `Saved to timeline (Snapshot #${res.snapshot.id})`
+        );
       } catch (err) {
         showToast(err.message, true);
       }

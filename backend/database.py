@@ -629,18 +629,19 @@ class HayagrivaDatabase:
                 file_path.unlink()
         return True
 
-    def save_snapshot(
+    def _prepare_snapshot_payload(
         self,
+        conn: sqlite3.Connection,
         branch_id: int,
         semester_number: int,
         total_students: int,
         division_capacity: int,
         subjects: list[dict[str, Any]],
-        timeline_label: str = "",
-        effective_date: str = "",
-        revision_note: str = "",
-        curriculum_ref_id: int | None = None,
-        min_new_division_students: int | None = None,
+        timeline_label: str,
+        effective_date: str,
+        curriculum_ref_id: int | None,
+        min_new_division_students: int | None,
+        exclude_snapshot_id: int | None = None,
     ) -> dict[str, Any]:
         branch = self.get_branch(branch_id)
         if not branch:
@@ -655,37 +656,105 @@ class HayagrivaDatabase:
             subjects,
             min_new_division_students=min_new_division_students,
         )
-        div_info = computed["division_info"]
-        totals = computed["totals"]
         term_type = get_semester_term(sem)
-
         clean_label = timeline_label.strip() or f"AY {datetime.now().year}-{str(datetime.now().year + 1)[-2:]} • {term_type}"
         clean_date = effective_date.strip() or datetime.now().strftime("%Y-%m-%d")
         academic_year = extract_academic_year(clean_label, clean_date)
-        now = utc_now_iso()
 
-        with self.connect() as conn:
-            dup = conn.execute(
-                """
-                SELECT id, timeline_label FROM workload_snapshots
-                WHERE branch_id = ? AND semester_number = ? AND academic_year = ?
-                LIMIT 1
-                """,
-                (branch_id, sem, academic_year),
+        dup = conn.execute(
+            """
+            SELECT id, timeline_label FROM workload_snapshots
+            WHERE branch_id = ? AND semester_number = ? AND academic_year = ?
+              AND (? IS NULL OR id != ?)
+            LIMIT 1
+            """,
+            (branch_id, sem, academic_year, exclude_snapshot_id, exclude_snapshot_id),
+        ).fetchone()
+        if dup:
+            raise DuplicateCalculationError(
+                f"A calculation for {branch['code']} Semester {sem} (Academic Year {academic_year}) "
+                f"already exists (Snapshot #{dup['id']}). Duplicate calculations for the same "
+                "department, semester, and academic year are not allowed."
+            )
+
+        valid_ref_id = curriculum_ref_id
+        if valid_ref_id is not None:
+            ref_row = conn.execute(
+                "SELECT id FROM curriculum_refs WHERE id = ?", (valid_ref_id,)
             ).fetchone()
-            if dup:
-                raise DuplicateCalculationError(
-                    f"A calculation for {branch['code']} Semester {sem} (Academic Year {academic_year}) "
-                    f"already exists (Snapshot #{dup['id']}). Duplicate calculations for the same "
-                    "department, semester, and academic year are not allowed."
-                )
+            if not ref_row:
+                valid_ref_id = None
 
-            if curriculum_ref_id is not None:
-                ref_row = conn.execute(
-                    "SELECT id FROM curriculum_refs WHERE id = ?", (curriculum_ref_id,)
-                ).fetchone()
-                if not ref_row:
-                    curriculum_ref_id = None
+        return {
+            "sem": sem,
+            "term_type": term_type,
+            "academic_year": academic_year,
+            "clean_label": clean_label,
+            "clean_date": clean_date,
+            "curriculum_ref_id": valid_ref_id,
+            "computed": computed,
+        }
+
+    def _insert_snapshot_subjects(
+        self, conn: sqlite3.Connection, snapshot_id: int, subjects: list[dict[str, Any]]
+    ) -> None:
+        for subj in subjects:
+            conn.execute(
+                """
+                INSERT INTO snapshot_subjects (
+                    snapshot_id, sno, subject_code, subject_name,
+                    theory_credits, lab_credits, lab_batches,
+                    theory_hours_per_div, lab_hours_per_div, total_hours_per_div,
+                    overall_theory_hours, overall_lab_hours, overall_total_hours
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot_id,
+                    subj["sno"],
+                    subj["subject_code"],
+                    subj["subject_name"],
+                    subj["theory_credits"],
+                    subj["lab_credits"],
+                    subj["lab_batches"],
+                    subj["theory_hours_per_div"],
+                    subj["lab_hours_per_div"],
+                    subj["total_hours_per_div"],
+                    subj["overall_theory_hours"],
+                    subj["overall_lab_hours"],
+                    subj["overall_total_hours"],
+                ),
+            )
+
+    def save_snapshot(
+        self,
+        branch_id: int,
+        semester_number: int,
+        total_students: int,
+        division_capacity: int,
+        subjects: list[dict[str, Any]],
+        timeline_label: str = "",
+        effective_date: str = "",
+        revision_note: str = "",
+        curriculum_ref_id: int | None = None,
+        min_new_division_students: int | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            prep = self._prepare_snapshot_payload(
+                conn,
+                branch_id=branch_id,
+                semester_number=semester_number,
+                total_students=total_students,
+                division_capacity=division_capacity,
+                subjects=subjects,
+                timeline_label=timeline_label,
+                effective_date=effective_date,
+                curriculum_ref_id=curriculum_ref_id,
+                min_new_division_students=min_new_division_students,
+                exclude_snapshot_id=None,
+            )
+            div_info = prep["computed"]["division_info"]
+            totals = prep["computed"]["totals"]
 
             cur = conn.execute(
                 """
@@ -699,13 +768,13 @@ class HayagrivaDatabase:
                 """,
                 (
                     branch_id,
-                    sem,
-                    term_type,
-                    academic_year,
-                    clean_label,
-                    clean_date,
+                    prep["sem"],
+                    prep["term_type"],
+                    prep["academic_year"],
+                    prep["clean_label"],
+                    prep["clean_date"],
                     revision_note.strip(),
-                    curriculum_ref_id,
+                    prep["curriculum_ref_id"],
                     div_info["total_students"],
                     div_info["division_capacity"],
                     div_info["min_new_division_students"],
@@ -720,37 +789,87 @@ class HayagrivaDatabase:
                 ),
             )
             snapshot_id = cur.lastrowid
-
-            for subj in computed["subjects"]:
-                conn.execute(
-                    """
-                    INSERT INTO snapshot_subjects (
-                        snapshot_id, sno, subject_code, subject_name,
-                        theory_credits, lab_credits, lab_batches,
-                        theory_hours_per_div, lab_hours_per_div, total_hours_per_div,
-                        overall_theory_hours, overall_lab_hours, overall_total_hours
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        snapshot_id,
-                        subj["sno"],
-                        subj["subject_code"],
-                        subj["subject_name"],
-                        subj["theory_credits"],
-                        subj["lab_credits"],
-                        subj["lab_batches"],
-                        subj["theory_hours_per_div"],
-                        subj["lab_hours_per_div"],
-                        subj["total_hours_per_div"],
-                        subj["overall_theory_hours"],
-                        subj["overall_lab_hours"],
-                        subj["overall_total_hours"],
-                    ),
-                )
+            self._insert_snapshot_subjects(conn, snapshot_id, prep["computed"]["subjects"])
 
         loaded = self.get_snapshot(snapshot_id)
         assert loaded is not None
         return loaded
+
+    def update_snapshot(
+        self,
+        snapshot_id: int,
+        branch_id: int,
+        semester_number: int,
+        total_students: int,
+        division_capacity: int,
+        subjects: list[dict[str, Any]],
+        timeline_label: str = "",
+        effective_date: str = "",
+        revision_note: str = "",
+        curriculum_ref_id: int | None = None,
+        min_new_division_students: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Update an existing calculation snapshot in place without creating duplicates."""
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM workload_snapshots WHERE id = ?", (snapshot_id,)
+            ).fetchone()
+            if not existing:
+                return None
+
+            prep = self._prepare_snapshot_payload(
+                conn,
+                branch_id=branch_id,
+                semester_number=semester_number,
+                total_students=total_students,
+                division_capacity=division_capacity,
+                subjects=subjects,
+                timeline_label=timeline_label,
+                effective_date=effective_date,
+                curriculum_ref_id=curriculum_ref_id,
+                min_new_division_students=min_new_division_students,
+                exclude_snapshot_id=snapshot_id,
+            )
+            div_info = prep["computed"]["division_info"]
+            totals = prep["computed"]["totals"]
+
+            conn.execute(
+                """
+                UPDATE workload_snapshots
+                SET branch_id = ?, semester_number = ?, term_type = ?, academic_year = ?,
+                    timeline_label = ?, effective_date = ?, revision_note = ?,
+                    curriculum_ref_id = ?, total_students = ?, division_capacity = ?,
+                    min_new_division_students = ?, total_divisions = ?,
+                    per_div_theory_hours = ?, per_div_lab_hours = ?, per_div_total_hours = ?,
+                    overall_theory_hours = ?, overall_lab_hours = ?, overall_total_hours = ?
+                WHERE id = ?
+                """,
+                (
+                    branch_id,
+                    prep["sem"],
+                    prep["term_type"],
+                    prep["academic_year"],
+                    prep["clean_label"],
+                    prep["clean_date"],
+                    revision_note.strip(),
+                    prep["curriculum_ref_id"],
+                    div_info["total_students"],
+                    div_info["division_capacity"],
+                    div_info["min_new_division_students"],
+                    div_info["total_divisions"],
+                    totals["per_div_theory_hours"],
+                    totals["per_div_lab_hours"],
+                    totals["per_div_total_hours"],
+                    totals["overall_theory_hours"],
+                    totals["overall_lab_hours"],
+                    totals["overall_total_hours"],
+                    snapshot_id,
+                ),
+            )
+            conn.execute("DELETE FROM snapshot_subjects WHERE snapshot_id = ?", (snapshot_id,))
+            self._insert_snapshot_subjects(conn, snapshot_id, prep["computed"]["subjects"])
+
+        return self.get_snapshot(snapshot_id)
 
     def get_snapshot(self, snapshot_id: int) -> dict[str, Any] | None:
         with self.connect() as conn:

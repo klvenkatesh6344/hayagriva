@@ -158,6 +158,49 @@ class HayagrivaTests(unittest.TestCase):
             )
             self.assertEqual(next_ay["academic_year"], "2027-28")
 
+            # Updating existing snapshot in place works without creating a duplicate
+            updated_snap = db.update_snapshot(
+                snapshot_id=snap["id"],
+                branch_id=cse["id"],
+                semester_number=3,
+                total_students=1500,
+                division_capacity=75,
+                subjects=parse_subjects_csv(SAMPLE_CSV),
+                timeline_label="AY 2026-27 Odd",
+                effective_date="2026-07-20",
+                revision_note="Adjusted intake",
+            )
+            assert updated_snap is not None
+            self.assertEqual(updated_snap["id"], snap["id"])
+            self.assertEqual(updated_snap["total_divisions"], 20)
+            self.assertEqual(updated_snap["overall_total_hours"], 620)
+            self.assertEqual(len(db.list_timeline(cse["id"], 3)), 2)
+
+            # Updating a snapshot into another snapshot's (branch, semester, academic_year) is blocked
+            with self.assertRaises(DuplicateCalculationError):
+                db.update_snapshot(
+                    snapshot_id=next_ay["id"],
+                    branch_id=cse["id"],
+                    semester_number=3,
+                    total_students=1500,
+                    division_capacity=75,
+                    subjects=parse_subjects_csv(SAMPLE_CSV),
+                    timeline_label="AY 2026-27 Odd",
+                    effective_date="2026-07-20",
+                )
+
+            # Restore snap back to 3000 students for Odd/Even overview assertions below
+            db.update_snapshot(
+                snapshot_id=snap["id"],
+                branch_id=cse["id"],
+                semester_number=3,
+                total_students=3000,
+                division_capacity=75,
+                subjects=parse_subjects_csv(SAMPLE_CSV),
+                timeline_label="AY 2026-27 Odd",
+                effective_date="2026-07-15",
+            )
+
             # Save an Even Term semester too and verify Odd vs Even FET Overview filtering
             db.save_snapshot(
                 branch_id=cse["id"],
