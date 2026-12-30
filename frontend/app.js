@@ -408,7 +408,7 @@
       const batches = Math.max(0, Math.round(Number(s.lab_batches) || 0));
 
       const thDiv = tc * 1;
-      const labDiv = lc * 2 * batches;
+      const labDiv = lc * 1 * batches;
       const totDiv = thDiv + labDiv;
 
       return {
