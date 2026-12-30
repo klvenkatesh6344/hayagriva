@@ -15,7 +15,7 @@ from backend.calculator import (
     parse_faculty_csv,
     parse_subjects_csv,
 )
-from backend.database import HayagrivaDatabase
+from backend.database import DuplicateCalculationError, HayagrivaDatabase
 from backend.exporters import (
     export_csv,
     export_faculty_pdf,
@@ -134,6 +134,30 @@ class HayagrivaTests(unittest.TestCase):
             csv_bytes = export_csv(snap)
             self.assertIn(b"Data Structure Algorithms", csv_bytes)
 
+            # Duplicate save for same (branch, semester, academic year) must be blocked
+            with self.assertRaises(DuplicateCalculationError):
+                db.save_snapshot(
+                    branch_id=cse["id"],
+                    semester_number=3,
+                    total_students=2400,
+                    division_capacity=75,
+                    subjects=parse_subjects_csv(SAMPLE_CSV),
+                    timeline_label="2026-27 • Odd Term",
+                    effective_date="2026-08-01",
+                )
+
+            # Different academic year for same branch & semester is allowed
+            next_ay = db.save_snapshot(
+                branch_id=cse["id"],
+                semester_number=3,
+                total_students=3000,
+                division_capacity=75,
+                subjects=parse_subjects_csv(SAMPLE_CSV),
+                timeline_label="AY 2027-28 Odd",
+                effective_date="2027-07-15",
+            )
+            self.assertEqual(next_ay["academic_year"], "2027-28")
+
             # Save an Even Term semester too and verify Odd vs Even FET Overview filtering
             db.save_snapshot(
                 branch_id=cse["id"],
@@ -201,21 +225,62 @@ class HayagrivaTests(unittest.TestCase):
             "Assoc. Prof.,Dr. N. Desai,pufet102,16,OS Coordinator\n"
             "Asst. Prof.,Prof. R. Verma,pufet103,18,DSA Lab\n"
             "Trainer,Mr. S. Joshi,pufet104,22,Python & Cloud Lab\n"
+            "Lect.,Mr. V. Rao,pufet105,20,Tutorial\n"
         )
         parsed = parse_faculty_csv(csv_data)
-        self.assertEqual(len(parsed), 4)
+        self.assertEqual(len(parsed), 5)
         self.assertEqual(parsed[0]["designation"], "Professor")
         self.assertEqual(parsed[1]["designation"], "Associate Professor")
         self.assertEqual(parsed[2]["designation"], "Assistant Professor")
         self.assertEqual(parsed[3]["designation"], "Technical Trainer")
+        self.assertEqual(parsed[4]["designation"], "Lecturer")
         self.assertEqual(parsed[0]["mis_id"], "PUFET101")
 
         with tempfile.TemporaryDirectory() as tmp:
             db = HayagrivaDatabase(Path(tmp))
             cse = db.list_branches()[0]
             created_list = db.bulk_create_faculty(cse["id"], parsed)
-            self.assertEqual(len(created_list), 4)
-            self.assertEqual(len(db.list_faculty(cse["id"])), 4)
+            self.assertEqual(len(created_list), 5)
+            self.assertEqual(len(db.list_faculty(cse["id"])), 5)
+
+    def test_stale_lab_hours_auto_repair(self) -> None:
+        """Reproduces 951 students / 14 divs / 13 theory + 2 lab credits (2 batches): 238 -> 294."""
+        with tempfile.TemporaryDirectory() as tmp:
+            db = HayagrivaDatabase(Path(tmp))
+            cse_ds = next(b for b in db.list_branches() if b["code"] == "CSE-DS")
+            subjects = [
+                {"subject_name": "Core Theory", "theory_credits": 13, "lab_credits": 2, "lab_batches": 2}
+            ]
+            snap = db.save_snapshot(
+                branch_id=cse_ds["id"],
+                semester_number=7,
+                total_students=951,
+                division_capacity=70,
+                subjects=subjects,
+                timeline_label="AY 2026-27 • Odd Term",
+            )
+            self.assertEqual(snap["total_divisions"], 14)
+            self.assertEqual(snap["overall_theory_hours"], 182)
+            self.assertEqual(snap["overall_lab_hours"], 112)
+            self.assertEqual(snap["overall_total_hours"], 294)
+
+            # Simulate legacy row saved without the 2x lab multiplier (lab=56, total=238)
+            with db.connect() as conn:
+                conn.execute(
+                    "UPDATE snapshot_subjects SET lab_hours_per_div = 4, total_hours_per_div = 17, overall_lab_hours = 56, overall_total_hours = 238 WHERE snapshot_id = ?",
+                    (snap["id"],),
+                )
+                conn.execute(
+                    "UPDATE workload_snapshots SET per_div_lab_hours = 4, per_div_total_hours = 17, overall_lab_hours = 56, overall_total_hours = 238 WHERE id = ?",
+                    (snap["id"],),
+                )
+
+            reopened = HayagrivaDatabase(Path(tmp))
+            repaired = reopened.get_snapshot(snap["id"])
+            assert repaired is not None
+            self.assertEqual(repaired["per_div_total_hours"], 21)
+            self.assertEqual(repaired["overall_lab_hours"], 112)
+            self.assertEqual(repaired["overall_total_hours"], 294)
 
 
 if __name__ == "__main__":

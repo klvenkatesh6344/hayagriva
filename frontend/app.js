@@ -48,6 +48,7 @@
     facultyMembers: [],
     facultyCategory: "ALL",
     openFacultyForms: new Set(),
+    expandedFacultyDepts: new Set(),
     editingFacultyByBranch: {},
   };
 
@@ -66,12 +67,13 @@
       .replace(/"/g, "&quot;");
   }
 
-  function showToast(msg) {
+  function showToast(msg, isError = false) {
     const toast = $("toast");
     toast.textContent = msg;
+    toast.style.borderLeftColor = isError ? "#e31e3c" : "var(--gold)";
     toast.classList.remove("hidden");
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => toast.classList.add("hidden"), 3200);
+    showToast._timer = setTimeout(() => toast.classList.add("hidden"), isError ? 5500 : 3200);
   }
 
   async function api(url, options = {}) {
@@ -753,10 +755,11 @@
       });
 
       const isFormOpen = state.openFacultyForms.has(b.id);
+      const isListOpen = state.expandedFacultyDepts.has(b.id);
       const editMember = state.editingFacultyByBranch[b.id] || null;
 
       const card = document.createElement("article");
-      card.className = "faculty-dept-card";
+      card.className = `faculty-dept-card ${(isListOpen || isFormOpen) ? "is-expanded" : ""}`;
       card.innerHTML = `
         <div class="faculty-dept-head">
           <div>
@@ -773,6 +776,10 @@
             <span class="fac-pill">Assoc: <strong>${countByDesig["Associate Professor"]}</strong></span>
             <span class="fac-pill">Asst: <strong>${countByDesig["Assistant Professor"]}</strong></span>
             <span class="fac-pill">Trainer: <strong>${countByDesig["Technical Trainer"]}</strong></span>
+            <span class="fac-pill">Lect: <strong>${countByDesig["Lecturer"]}</strong></span>
+            <button class="btn btn-outline btn-sm fac-dropdown-btn" type="button" data-toggle-fac-list="${b.id}" aria-expanded="${isListOpen}">
+              ${isListOpen ? "&#9652; Hide Faculty" : `&#9662; Show Faculty (${members.length})`}
+            </button>
             <label class="btn btn-outline btn-sm file-trigger" title="CSV columns: Designation, Name, MIS ID, Workload Hours, Remarks">
               Import CSV
               <input type="file" accept=".csv,text/csv" data-import-fac-csv="${b.id}" hidden>
@@ -821,7 +828,7 @@
           </form>
         ` : ""}
 
-        ${members.length ? `
+        ${isListOpen ? (members.length ? `
           <div class="table-wrap">
             <table class="data-table">
               <thead>
@@ -851,9 +858,27 @@
               </tbody>
             </table>
           </div>
-        ` : `<p class="muted small" style="margin:4px 0 0;">No faculty members added to ${escapeHtml(b.code)} yet.</p>`}
+        ` : `<p class="muted small" style="margin:4px 0 0;">No faculty members added to ${escapeHtml(b.code)} yet.</p>`) : ""}
       `;
       grid.appendChild(card);
+    });
+
+    const toggleAllBtn = $("toggle-all-faculty-depts-btn");
+    if (toggleAllBtn) {
+      const allOpen = filteredBranches.length > 0 && filteredBranches.every((b) => state.expandedFacultyDepts.has(b.id));
+      toggleAllBtn.textContent = allOpen ? "Collapse All" : "Expand All";
+    }
+
+    grid.querySelectorAll("[data-toggle-fac-list]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const bId = Number(btn.dataset.toggleFacList);
+        if (state.expandedFacultyDepts.has(bId)) {
+          state.expandedFacultyDepts.delete(bId);
+        } else {
+          state.expandedFacultyDepts.add(bId);
+        }
+        renderFacultyMeta();
+      });
     });
 
     grid.querySelectorAll("[data-toggle-fac-form]").forEach((btn) => {
@@ -908,6 +933,7 @@
           }
           state.editingFacultyByBranch[bId] = null;
           state.openFacultyForms.delete(bId);
+          state.expandedFacultyDepts.add(bId);
           await loadFacultyMeta();
         } catch (err) {
           showToast(err.message);
@@ -948,6 +974,7 @@
             body: JSON.stringify({ branch_id: bId, csv_text: csvText }),
           });
           showToast(`Imported ${res.imported_count} faculty member(s) from ${file.name}.`);
+          state.expandedFacultyDepts.add(bId);
           await loadFacultyMeta();
         } catch (err) {
           showToast(err.message);
@@ -1152,6 +1179,40 @@
 
     $("faculty-dept-search").addEventListener("input", renderFacultyMeta);
 
+    $("toggle-all-faculty-depts-btn")?.addEventListener("click", () => {
+      const visibleBranches = state.branches.filter(
+        (b) => state.facultyCategory === "ALL" || (b.category || "") === state.facultyCategory
+      );
+      const allOpen = visibleBranches.length > 0 && visibleBranches.every((b) => state.expandedFacultyDepts.has(b.id));
+      if (allOpen) {
+        visibleBranches.forEach((b) => state.expandedFacultyDepts.delete(b.id));
+      } else {
+        visibleBranches.forEach((b) => state.expandedFacultyDepts.add(b.id));
+      }
+      renderFacultyMeta();
+    });
+
+    $("download-faculty-csv-template-btn")?.addEventListener("click", () => {
+      const sampleCsv = [
+        "Designation,Name,MIS ID,Workload Hours,Remarks",
+        "Professor,Dr. Rajesh Patel,PUFET1001,12,HOD / Theory & Project Guide",
+        "Associate Professor,Dr. Neha Desai,PUFET1002,16,Semester Coordinator",
+        "Assistant Professor,Prof. Rohan Verma,PUFET1003,18,DSA Theory & Lab",
+        "Technical Trainer,Mr. Suresh Joshi,PUFET1004,22,Programming & Cloud Lab",
+        "Lecturer,Mr. Vivek Rao,PUFET1005,20,Core Tutorial & Lab",
+      ].join("\n");
+      const blob = new Blob(["\ufeff" + sampleCsv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "Hayagriva_Faculty_Meta_Template.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast("Downloaded Hayagriva_Faculty_Meta_Template.csv");
+    });
+
     document.querySelectorAll("#faculty-category-tabs .fac-cat-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
         state.facultyCategory = tab.dataset.facCat;
@@ -1253,7 +1314,7 @@
         markSaved(res.snapshot);
         showToast(`Saved to timeline (Snapshot #${res.snapshot.id})`);
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, true);
       }
     });
 
@@ -1311,7 +1372,7 @@
         $("curriculum-ref-select").value = state.curriculumRefId;
         showToast("Curriculum reference saved.");
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, true);
       }
     });
 
@@ -1340,7 +1401,7 @@
         await openBranchSemesters(res.branch.id);
         showToast(`Branch ${res.branch.code} added.`);
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, true);
       }
     });
 
@@ -1352,7 +1413,7 @@
         showToast("Custom branch deleted.");
         navigateTo("branches", { recordHistory: false });
       } catch (err) {
-        showToast(err.message);
+        showToast(err.message, true);
       }
     });
 

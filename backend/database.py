@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -49,6 +50,32 @@ DEFAULT_FET_BRANCHES: list[tuple[str, str, str, int, str, str]] = [
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def extract_academic_year(timeline_label: str, effective_date: str = "") -> str:
+    """Extract normalized academic year (e.g. '2026-27') from timeline label or date."""
+    text = str(timeline_label or "").strip()
+    m = re.search(r"(20\d{2})\s*[-/]\s*(\d{2,4})", text)
+    if m:
+        start_yr = int(m.group(1))
+        end_raw = m.group(2)
+        end_short = end_raw[-2:] if len(end_raw) >= 2 else str((start_yr + 1) % 100).zfill(2)
+        return f"{start_yr}-{end_short}"
+    m_yr = re.search(r"(20\d{2})", text)
+    if m_yr:
+        yr = int(m_yr.group(1))
+        return f"{yr}-{str(yr + 1)[-2:]}"
+    if effective_date and re.match(r"20\d{2}", effective_date.strip()):
+        yr = int(effective_date.strip()[:4])
+        return f"{yr}-{str(yr + 1)[-2:]}"
+    if text:
+        return text.lower()
+    yr = datetime.now().year
+    return f"{yr}-{str(yr + 1)[-2:]}"
+
+
+class DuplicateCalculationError(ValueError):
+    """Raised when saving a calculation for an existing (branch, semester, academic_year)."""
 
 
 class HayagrivaDatabase:
@@ -116,6 +143,7 @@ class HayagrivaDatabase:
                     branch_id INTEGER NOT NULL,
                     semester_number INTEGER NOT NULL,
                     term_type TEXT NOT NULL DEFAULT 'Odd Term',
+                    academic_year TEXT NOT NULL DEFAULT '',
                     timeline_label TEXT NOT NULL,
                     effective_date TEXT NOT NULL,
                     revision_note TEXT NOT NULL DEFAULT '',
@@ -185,6 +213,70 @@ class HayagrivaDatabase:
             if "term_type" not in snap_cols:
                 conn.execute("ALTER TABLE workload_snapshots ADD COLUMN term_type TEXT NOT NULL DEFAULT 'Odd Term'")
                 conn.execute("UPDATE workload_snapshots SET term_type = CASE WHEN semester_number % 2 = 1 THEN 'Odd Term' ELSE 'Even Term' END")
+            if "academic_year" not in snap_cols:
+                conn.execute("ALTER TABLE workload_snapshots ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+
+            missing_ay = conn.execute(
+                "SELECT id, timeline_label, effective_date FROM workload_snapshots WHERE academic_year = ''"
+            ).fetchall()
+            for r in missing_ay:
+                ay = extract_academic_year(r["timeline_label"], r["effective_date"])
+                conn.execute("UPDATE workload_snapshots SET academic_year = ? WHERE id = ?", (ay, r["id"]))
+
+            self._repair_stale_lab_hours(conn)
+
+    def _repair_stale_lab_hours(self, conn: sqlite3.Connection) -> None:
+        """Repair any historical snapshot_subjects saved without the 2x lab-hours factor."""
+        stale = conn.execute(
+            """
+            SELECT ss.id, ss.snapshot_id, ss.theory_hours_per_div, ss.lab_credits, ss.lab_batches, ws.total_divisions
+            FROM snapshot_subjects ss
+            JOIN workload_snapshots ws ON ws.id = ss.snapshot_id
+            WHERE ss.lab_credits > 0
+              AND ss.lab_batches > 0
+              AND ABS(ss.lab_hours_per_div - (ss.lab_credits * ss.lab_batches)) < 0.01
+            """
+        ).fetchall()
+        if not stale:
+            return
+        affected_snaps: set[int] = set()
+        for row in stale:
+            lab_div = round(float(row["lab_credits"]) * 2.0 * int(row["lab_batches"]), 2)
+            tot_div = round(float(row["theory_hours_per_div"]) + lab_div, 2)
+            divs = max(0, int(row["total_divisions"]))
+            ov_lab = round(lab_div * divs, 2)
+            ov_tot = round(tot_div * divs, 2)
+            conn.execute(
+                """
+                UPDATE snapshot_subjects
+                SET lab_hours_per_div = ?, total_hours_per_div = ?,
+                    overall_lab_hours = ?, overall_total_hours = ?
+                WHERE id = ?
+                """,
+                (lab_div, tot_div, ov_lab, ov_tot, row["id"]),
+            )
+            affected_snaps.add(int(row["snapshot_id"]))
+
+        for snap_id in affected_snaps:
+            sums = conn.execute(
+                """
+                SELECT COALESCE(SUM(lab_hours_per_div), 0) AS p_lab,
+                       COALESCE(SUM(total_hours_per_div), 0) AS p_tot,
+                       COALESCE(SUM(overall_lab_hours), 0) AS o_lab,
+                       COALESCE(SUM(overall_total_hours), 0) AS o_tot
+                FROM snapshot_subjects WHERE snapshot_id = ?
+                """,
+                (snap_id,),
+            ).fetchone()
+            conn.execute(
+                """
+                UPDATE workload_snapshots
+                SET per_div_lab_hours = ?, per_div_total_hours = ?,
+                    overall_lab_hours = ?, overall_total_hours = ?
+                WHERE id = ?
+                """,
+                (round(sums["p_lab"], 2), round(sums["p_tot"], 2), round(sums["o_lab"], 2), round(sums["o_tot"], 2), snap_id),
+            )
 
     def _seed_branches(self) -> None:
         now = utc_now_iso()
@@ -569,9 +661,25 @@ class HayagrivaDatabase:
 
         clean_label = timeline_label.strip() or f"AY {datetime.now().year}-{str(datetime.now().year + 1)[-2:]} • {term_type}"
         clean_date = effective_date.strip() or datetime.now().strftime("%Y-%m-%d")
+        academic_year = extract_academic_year(clean_label, clean_date)
         now = utc_now_iso()
 
         with self.connect() as conn:
+            dup = conn.execute(
+                """
+                SELECT id, timeline_label FROM workload_snapshots
+                WHERE branch_id = ? AND semester_number = ? AND academic_year = ?
+                LIMIT 1
+                """,
+                (branch_id, sem, academic_year),
+            ).fetchone()
+            if dup:
+                raise DuplicateCalculationError(
+                    f"A calculation for {branch['code']} Semester {sem} (Academic Year {academic_year}) "
+                    f"already exists (Snapshot #{dup['id']}). Duplicate calculations for the same "
+                    "department, semester, and academic year are not allowed."
+                )
+
             if curriculum_ref_id is not None:
                 ref_row = conn.execute(
                     "SELECT id FROM curriculum_refs WHERE id = ?", (curriculum_ref_id,)
@@ -582,17 +690,18 @@ class HayagrivaDatabase:
             cur = conn.execute(
                 """
                 INSERT INTO workload_snapshots (
-                    branch_id, semester_number, term_type, timeline_label, effective_date,
+                    branch_id, semester_number, term_type, academic_year, timeline_label, effective_date,
                     revision_note, curriculum_ref_id, total_students, division_capacity,
                     min_new_division_students, total_divisions, per_div_theory_hours, per_div_lab_hours,
                     per_div_total_hours, overall_theory_hours, overall_lab_hours,
                     overall_total_hours, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     branch_id,
                     sem,
                     term_type,
+                    academic_year,
                     clean_label,
                     clean_date,
                     revision_note.strip(),

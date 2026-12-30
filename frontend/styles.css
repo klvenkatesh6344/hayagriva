@@ -1102,16 +1102,32 @@ input:focus, select:focus, textarea:focus {
   border: 1px solid var(--border);
   border-left: 4px solid var(--maroon);
   border-radius: 10px;
-  padding: 18px 20px;
+  padding: 16px 18px;
 }
 
 .faculty-dept-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 14px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+}
+
+.faculty-dept-card.is-expanded .faculty-dept-head {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fac-dropdown-btn {
+  border-color: var(--maroon);
+  color: var(--maroon);
+  background: var(--maroon-soft);
+}
+
+.fac-dropdown-btn:hover {
+  background: var(--maroon);
+  color: #fff;
 }
 
 .faculty-dept-head h3 {

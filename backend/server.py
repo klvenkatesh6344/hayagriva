@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .agent_bridge import AgentBridge
 from .calculator import calculate_semester_workload, parse_faculty_csv, parse_subjects_csv
-from .database import HayagrivaDatabase
+from .database import DuplicateCalculationError, HayagrivaDatabase
 from .exporters import (
     export_csv,
     export_faculty_pdf,
@@ -383,6 +383,8 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                     return
 
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API endpoint."})
+            except DuplicateCalculationError as exc:
+                self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
             except (KeyError, ValueError, TypeError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception as exc:
@@ -408,6 +410,8 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.OK, {"member": updated})
                     return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API endpoint."})
+            except DuplicateCalculationError as exc:
+                self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
             except (KeyError, ValueError, TypeError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception as exc:
