@@ -45,6 +45,8 @@
     branchSnapshots: [],
     loadedSnapshotId: null,
     overviewTerm: "Odd Term",
+    overviewData: null,
+    overviewSemFilter: "",
     facultyMembers: [],
     facultyCategory: "ALL",
     openFacultyForms: new Set(),
@@ -1000,63 +1002,307 @@
     });
   }
 
+  function fmtSigned(n) {
+    const val = Number(n || 0);
+    if (Math.abs(val) < 0.005) return "0";
+    return val > 0 ? `+${fmt(val)}` : `-${fmt(Math.abs(val))}`;
+  }
+
+  function populateOverviewSemFilter() {
+    const sel = $("overview-sem-filter");
+    if (!sel) return;
+    const sems = state.overviewTerm === "Odd Term" ? [1, 3, 5, 7] : [2, 4, 6, 8];
+    const allLabel = state.overviewTerm === "Odd Term" ? "All Odd Semesters" : "All Even Semesters";
+    const prev = state.overviewSemFilter;
+    sel.innerHTML =
+      `<option value="">${allLabel}</option>` +
+      sems.map((s) => `<option value="${s}">Semester ${s}</option>`).join("");
+    if (sems.map(String).includes(prev)) {
+      sel.value = prev;
+    } else {
+      state.overviewSemFilter = "";
+      sel.value = "";
+    }
+  }
+
+  function parseOverviewQuery(rawQuery) {
+    const text = String(rawQuery || "").trim().toLowerCase();
+    if (!text) return { deptQuery: "", semQuery: null };
+
+    let semQuery = null;
+    // Match explicit "sem 3" / "semester 3" or standalone semester number token (1-12)
+    let remainder = text.replace(/\b(?:semester|sem)\s*[-:#]?\s*(\d{1,2})\b/gi, (_, num) => {
+      const n = Number(num);
+      if (n >= 1 && n <= 12 && semQuery === null) semQuery = n;
+      return " ";
+    });
+
+    if (semQuery === null) {
+      const tokens = remainder.split(/\s+/).filter(Boolean);
+      const kept = [];
+      tokens.forEach((tok) => {
+        if (/^\d{1,2}$/.test(tok)) {
+          const n = Number(tok);
+          if (n >= 1 && n <= 12 && semQuery === null) {
+            semQuery = n;
+            return;
+          }
+        }
+        kept.push(tok);
+      });
+      remainder = kept.join(" ");
+    }
+
+    return {
+      deptQuery: remainder.replace(/\s+/g, " ").trim(),
+      semQuery,
+    };
+  }
+
   async function loadOverview() {
-    const ov = await api(`/api/overview?term=${encodeURIComponent(state.overviewTerm)}`);
+    populateOverviewSemFilter();
+    const termEncoded = encodeURIComponent(state.overviewTerm);
+    const ov = await api(`/api/overview?term=${termEncoded}`);
+    state.overviewData = ov;
+    renderOverview();
+  }
+
+  function renderOverview() {
+    const ov = state.overviewData;
+    if (!ov) return;
+
+    const termEncoded = encodeURIComponent(state.overviewTerm);
     const termDesc =
       state.overviewTerm === "Odd Term"
         ? "Odd Term semesters (Sem 1, 3, 5, 7)"
         : "Even Term semesters (Sem 2, 4, 6, 8)";
-    $("overview-term-subtitle").textContent = `Showing grand metrics for ${termDesc}.`;
+
+    const { deptQuery, semQuery } = parseOverviewQuery($("overview-search")?.value || "");
+    const dropdownSem = state.overviewSemFilter ? Number(state.overviewSemFilter) : null;
+    const activeSem = dropdownSem || semQuery;
+
+    if (activeSem && deptQuery) {
+      $("overview-term-subtitle").textContent = `Filtered by department "${deptQuery}" and Semester ${activeSem} (${state.overviewTerm}).`;
+    } else if (activeSem) {
+      $("overview-term-subtitle").textContent = `Filtered by Semester ${activeSem} (${state.overviewTerm}), compared against Faculty Meta work capacity.`;
+    } else if (deptQuery) {
+      $("overview-term-subtitle").textContent = `Filtered by department "${deptQuery}" in ${termDesc}, compared against Faculty Meta work capacity.`;
+    } else {
+      $("overview-term-subtitle").textContent = `Grouped by department for ${termDesc}, compared against Faculty Meta work capacity.`;
+    }
+
+    const allGroups = ov.department_groups || [];
+    const filteredGroups = [];
+
+    allGroups.forEach((g) => {
+      const deptMatch =
+        !deptQuery ||
+        g.branch_code.toLowerCase().includes(deptQuery) ||
+        g.branch_name.toLowerCase().includes(deptQuery) ||
+        (g.category || "").toLowerCase().includes(deptQuery);
+      if (!deptMatch) return;
+
+      const matchedSemesters = activeSem
+        ? (g.semesters || []).filter((s) => Number(s.semester_number) === activeSem)
+        : (g.semesters || []);
+
+      if (activeSem && !matchedSemesters.length) return;
+
+      const semsToUse = activeSem ? matchedSemesters : (g.semesters || []);
+      const deptStudents = semsToUse.reduce((acc, r) => acc + Number(r.total_students || 0), 0);
+      const deptDivisions = semsToUse.reduce((acc, r) => acc + Number(r.total_divisions || 0), 0);
+      const deptTheory = semsToUse.reduce((acc, r) => acc + Number(r.overall_theory_hours || 0), 0);
+      const deptLab = semsToUse.reduce((acc, r) => acc + Number(r.overall_lab_hours || 0), 0);
+      const deptTotal = semsToUse.reduce((acc, r) => acc + Number(r.overall_total_hours || 0), 0);
+      const capHours = Number(g.faculty_capacity_hours || 0);
+      const diffHours = capHours - deptTotal;
+      const capStatus = diffHours > 0 ? "Surplus" : (diffHours < 0 ? "Shortage" : "Balanced");
+      const semLabels = semsToUse.length
+        ? `Sem ${semsToUse.map((r) => r.semester_number).join(", ")}`
+        : "No term sems";
+
+      filteredGroups.push({
+        ...g,
+        semesters: semsToUse,
+        semester_labels: semLabels,
+        total_students: deptStudents,
+        total_divisions: deptDivisions,
+        overall_theory_hours: deptTheory,
+        overall_lab_hours: deptLab,
+        overall_total_hours: deptTotal,
+        difference_hours: diffHours,
+        capacity_status: capStatus,
+      });
+    });
+
+    const totalSemCount = filteredGroups.reduce((acc, g) => acc + g.semesters.length, 0);
+    const totalStudents = filteredGroups.reduce((acc, g) => acc + g.total_students, 0);
+    const totalDivisions = filteredGroups.reduce((acc, g) => acc + g.total_divisions, 0);
+    const totalTheory = filteredGroups.reduce((acc, g) => acc + g.overall_theory_hours, 0);
+    const totalLab = filteredGroups.reduce((acc, g) => acc + g.overall_lab_hours, 0);
+    const totalLoad = filteredGroups.reduce((acc, g) => acc + g.overall_total_hours, 0);
+    const totalFacCount = filteredGroups.reduce((acc, g) => acc + Number(g.faculty_count || 0), 0);
+    const totalFacCap = filteredGroups.reduce((acc, g) => acc + Number(g.faculty_capacity_hours || 0), 0);
+    const grandDiff = totalFacCap - totalLoad;
+    const grandStatus = grandDiff > 0 ? "Surplus Capacity" : (grandDiff < 0 ? "Capacity Shortage" : "Balanced");
+    const diffClass = grandDiff > 0 ? "diff-pos" : (grandDiff < 0 ? "diff-neg" : "");
 
     $("overview-kpis").innerHTML = `
       <div class="kpi-box">
-        <div class="eyebrow">ACTIVE SEMS (${escapeHtml(state.overviewTerm.toUpperCase())})</div>
-        <div class="kpi-value mono">${ov.branch_count} / ${ov.configured_branch_semesters}</div>
-        <div class="muted small">branches / configured term sems</div>
+        <div class="eyebrow">ACTIVE DEPTS / ${escapeHtml(state.overviewTerm.toUpperCase())} SEMS</div>
+        <div class="kpi-value mono">${filteredGroups.length} / ${totalSemCount}</div>
+        <div class="muted small">${totalStudents} students &bull; ${totalDivisions} divisions</div>
       </div>
       <div class="kpi-box">
-        <div class="eyebrow">TOTAL STUDENTS / DIVISIONS</div>
-        <div class="kpi-value mono">${ov.total_students} / ${ov.total_divisions}</div>
-        <div class="muted small">enrolled in ${escapeHtml(state.overviewTerm)}</div>
+        <div class="eyebrow">FET GRAND WORKLOAD</div>
+        <div class="kpi-value mono">${fmt(totalLoad)} <span class="small muted">hrs/wk</span></div>
+        <div class="muted small">${fmt(totalTheory)} Th + ${fmt(totalLab)} Lab</div>
       </div>
       <div class="kpi-box">
-        <div class="eyebrow">OVERALL THEORY + LAB</div>
-        <div class="kpi-value mono">${fmt(ov.overall_theory_hours)} + ${fmt(ov.overall_lab_hours)}</div>
-        <div class="muted small">weekly hours (${escapeHtml(state.overviewTerm)})</div>
+        <div class="eyebrow">FACULTY META WORK CAPACITY</div>
+        <div class="kpi-value mono">${fmt(totalFacCap)} <span class="small muted">hrs/wk</span></div>
+        <div class="muted small">${totalFacCount} faculty staff across shown depts</div>
       </div>
       <div class="kpi-box kpi-box-primary">
-        <div class="eyebrow">FET GRAND WORKLOAD (${escapeHtml(state.overviewTerm.toUpperCase())})</div>
-        <div class="kpi-value mono">${fmt(ov.overall_total_hours)}</div>
-        <div class="muted small">total teaching hours / week</div>
+        <div class="eyebrow">NET BALANCE (CAPACITY &minus; WORKLOAD)</div>
+        <div class="kpi-value mono ${diffClass}">${fmtSigned(grandDiff)} <span class="small muted">hrs/wk</span></div>
+        <div class="muted small">${grandStatus}</div>
       </div>
     `;
 
-    const tbody = $("overview-tbody");
-    if (!ov.latest_semesters.length) {
-      tbody.innerHTML = `<tr><td colspan="11" class="muted" style="text-align:center;padding:24px;">No saved ${escapeHtml(state.overviewTerm)} semesters yet. Select a branch and save an ${escapeHtml(state.overviewTerm)} semester calculation.</td></tr>`;
+    const deptTbody = $("overview-dept-tbody");
+    const deptTfoot = $("overview-dept-tfoot");
+    const groupedWrap = $("overview-grouped-depts");
+
+    if (!filteredGroups.length) {
+      const emptyMsg = allGroups.length
+        ? `No saved ${escapeHtml(state.overviewTerm)} calculations matched your search.`
+        : `No saved ${escapeHtml(state.overviewTerm)} calculations or Faculty Meta entries yet.`;
+      deptTbody.innerHTML = `<tr><td colspan="11" class="muted" style="text-align:center;padding:24px;">${emptyMsg}</td></tr>`;
+      deptTfoot.innerHTML = "";
+      groupedWrap.innerHTML = `<p class="muted">${emptyMsg}</p>`;
       return;
     }
 
-    tbody.innerHTML = "";
-    ov.latest_semesters.forEach((r) => {
+    deptTbody.innerHTML = "";
+    filteredGroups.forEach((g, idx) => {
+      const diff = Number(g.difference_hours || 0);
+      const dCls = diff > 0 ? "diff-pos" : (diff < 0 ? "diff-neg" : "");
+      const pillCls = diff > 0 ? "diff-surplus" : (diff < 0 ? "diff-shortage" : "diff-balanced");
+
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td><strong>${escapeHtml(r.branch_code)}</strong> <span class="muted">${escapeHtml(r.branch_name)}</span></td>
-        <td class="num">Sem ${r.semester_number}</td>
-        <td>${escapeHtml(r.timeline_label)}</td>
-        <td>${escapeHtml(r.curriculum_title || "—")}</td>
-        <td class="num">${r.total_students}</td>
-        <td class="num">${r.total_divisions}</td>
-        <td class="num">${fmt(r.per_div_total_hours)}</td>
-        <td class="num">${fmt(r.overall_theory_hours)}</td>
-        <td class="num">${fmt(r.overall_lab_hours)}</td>
-        <td class="num col-emphasis">${fmt(r.overall_total_hours)}</td>
-        <td><button class="btn btn-outline btn-sm" type="button" data-jump-branch="${r.branch_id}" data-jump-sem="${r.semester_number}">Open</button></td>
+        <td class="num muted">${idx + 1}</td>
+        <td><strong>${escapeHtml(g.branch_code)}</strong> <span class="muted">${escapeHtml(g.branch_name)}</span></td>
+        <td class="mono small">${escapeHtml(g.semester_labels)}</td>
+        <td class="num">${g.total_students} / ${g.total_divisions}</td>
+        <td class="num">${fmt(g.overall_theory_hours)}</td>
+        <td class="num">${fmt(g.overall_lab_hours)}</td>
+        <td class="num col-emphasis">${fmt(g.overall_total_hours)}</td>
+        <td class="num">${g.faculty_count}</td>
+        <td class="num">${fmt(g.faculty_capacity_hours)}</td>
+        <td class="num ${dCls}">${fmtSigned(diff)} hrs</td>
+        <td><span class="diff-pill ${pillCls}">${escapeHtml(g.capacity_status)}</span></td>
       `;
-      tbody.appendChild(tr);
+      deptTbody.appendChild(tr);
     });
 
-    tbody.querySelectorAll("[data-jump-branch]").forEach((btn) => {
+    const grandPillCls = grandDiff > 0 ? "diff-surplus" : (grandDiff < 0 ? "diff-shortage" : "diff-balanced");
+    const grandStatusShort = grandDiff > 0 ? "Surplus" : (grandDiff < 0 ? "Shortage" : "Balanced");
+    deptTfoot.innerHTML = `
+      <tr>
+        <td></td>
+        <td><strong>FET GRAND TOTAL</strong></td>
+        <td class="mono small">${totalSemCount} Sem(s)</td>
+        <td class="num">${totalStudents} / ${totalDivisions}</td>
+        <td class="num">${fmt(totalTheory)}</td>
+        <td class="num">${fmt(totalLab)}</td>
+        <td class="num col-emphasis">${fmt(totalLoad)}</td>
+        <td class="num">${totalFacCount}</td>
+        <td class="num">${fmt(totalFacCap)}</td>
+        <td class="num ${diffClass}">${fmtSigned(grandDiff)} hrs</td>
+        <td><span class="diff-pill ${grandPillCls}">${grandStatusShort}</span></td>
+      </tr>
+    `;
+
+    groupedWrap.innerHTML = "";
+    filteredGroups.forEach((g) => {
+      const diff = Number(g.difference_hours || 0);
+      const pillCls = diff > 0 ? "diff-surplus" : (diff < 0 ? "diff-shortage" : "diff-balanced");
+      const pdfUrl = `/api/overview/department/export/pdf?branch_id=${g.branch_id}&term=${termEncoded}`;
+      const xlsxUrl = `/api/overview/department/export/xlsx?branch_id=${g.branch_id}&term=${termEncoded}`;
+      const card = document.createElement("article");
+      card.className = "overview-group-card";
+      card.innerHTML = `
+        <div class="overview-group-head">
+          <div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="code-chip">${escapeHtml(g.branch_code)}</span>
+              <span class="level-pill">${escapeHtml(g.semester_labels)}</span>
+            </div>
+            <h4>${escapeHtml(g.branch_name)}</h4>
+          </div>
+          <div class="faculty-stats-pills">
+            <span class="fac-pill">Grand Workload: <strong>${fmt(g.overall_total_hours)} hrs/wk</strong></span>
+            <span class="fac-pill">Work Capacity (${g.faculty_count}): <strong>${fmt(g.faculty_capacity_hours)} hrs/wk</strong></span>
+            <span class="diff-pill ${pillCls}">${fmtSigned(diff)} hrs (${escapeHtml(g.capacity_status)})</span>
+            <a class="btn btn-secondary btn-sm" href="${pdfUrl}" download>Download PDF</a>
+            <a class="btn btn-secondary btn-sm" href="${xlsxUrl}" download>Download Excel</a>
+          </div>
+        </div>
+        ${g.semesters.length ? `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="num">Sem</th>
+                  <th>Timeline</th>
+                  <th>Curriculum Ref</th>
+                  <th class="num">Students</th>
+                  <th class="num">Divisions</th>
+                  <th class="num">Per-Div Hrs</th>
+                  <th class="num">Overall Theory</th>
+                  <th class="num">Overall Lab</th>
+                  <th class="num col-emphasis">Overall Hrs/Wk</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                ${g.semesters.map((r) => `
+                  <tr>
+                    <td class="num"><strong>Sem ${r.semester_number}</strong></td>
+                    <td>${escapeHtml(r.timeline_label)}</td>
+                    <td>${escapeHtml(r.curriculum_title || "—")}</td>
+                    <td class="num">${r.total_students}</td>
+                    <td class="num">${r.total_divisions}</td>
+                    <td class="num">${fmt(r.per_div_total_hours)}</td>
+                    <td class="num">${fmt(r.overall_theory_hours)}</td>
+                    <td class="num">${fmt(r.overall_lab_hours)}</td>
+                    <td class="num col-emphasis">${fmt(r.overall_total_hours)}</td>
+                    <td><button class="btn btn-outline btn-sm" type="button" data-jump-branch="${r.branch_id}" data-jump-sem="${r.semester_number}">Open</button></td>
+                  </tr>
+                `).join("")}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="3"><strong>${escapeHtml(g.branch_code)} ${escapeHtml(state.overviewTerm)} Subtotal</strong></td>
+                  <td class="num">${g.total_students}</td>
+                  <td class="num">${g.total_divisions}</td>
+                  <td class="num muted">—</td>
+                  <td class="num">${fmt(g.overall_theory_hours)}</td>
+                  <td class="num">${fmt(g.overall_lab_hours)}</td>
+                  <td class="num col-emphasis">${fmt(g.overall_total_hours)}</td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        ` : `<p class="muted small" style="margin:4px 0 0;">No saved ${escapeHtml(state.overviewTerm)} semesters for ${escapeHtml(g.branch_code)} yet (Faculty Capacity: ${fmt(g.faculty_capacity_hours)} hrs/wk).</p>`}
+      `;
+      groupedWrap.appendChild(card);
+    });
+
+    groupedWrap.querySelectorAll("[data-jump-branch]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         const bId = Number(e.currentTarget.dataset.jumpBranch);
         const sem = Number(e.currentTarget.dataset.jumpSem);
@@ -1241,11 +1487,18 @@
     document.querySelectorAll(".term-toggle-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.overviewTerm = btn.dataset.ovTerm;
+        state.overviewSemFilter = "";
         document.querySelectorAll(".term-toggle-btn").forEach((b) => {
           b.classList.toggle("active", b === btn);
         });
         loadOverview();
       });
+    });
+
+    $("overview-search")?.addEventListener("input", renderOverview);
+    $("overview-sem-filter")?.addEventListener("change", (e) => {
+      state.overviewSemFilter = e.target.value;
+      renderOverview();
     });
 
     $("total-students").addEventListener("input", (e) => {

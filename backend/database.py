@@ -955,7 +955,7 @@ class HayagrivaDatabase:
             return cur.rowcount > 0
 
     def get_fet_overview(self, term_type: str | None = None) -> dict[str, Any]:
-        """Aggregate the latest workload calculation across FET branches, optionally filtered by Odd/Even Term."""
+        """Aggregate latest workload grouped by department and compare against Faculty Meta capacity."""
         clean_term = (term_type or "").strip()
         term_filter_sql = ""
         if clean_term.lower() in ("odd", "odd term"):
@@ -974,6 +974,8 @@ class HayagrivaDatabase:
                 SELECT ws.*,
                        b.code AS branch_code,
                        b.name AS branch_name,
+                       b.category AS branch_category,
+                       b.programme_level AS programme_level,
                        c.title AS curriculum_title
                 FROM workload_snapshots ws
                 JOIN branches b ON b.id = ws.branch_id
@@ -992,21 +994,99 @@ class HayagrivaDatabase:
             ).fetchall()
             latest_list = [dict(r) for r in latest_rows]
 
+            faculty_rows = conn.execute(
+                """
+                SELECT branch_id,
+                       COUNT(*) AS faculty_count,
+                       COALESCE(SUM(workload_hours), 0) AS faculty_capacity_hours
+                FROM faculty_members
+                GROUP BY branch_id
+                """
+            ).fetchall()
+            faculty_by_branch: dict[int, dict[str, Any]] = {
+                int(r["branch_id"]): {
+                    "faculty_count": int(r["faculty_count"]),
+                    "faculty_capacity_hours": round(float(r["faculty_capacity_hours"] or 0), 2),
+                }
+                for r in faculty_rows
+            }
+
+        semesters_by_branch: dict[int, list[dict[str, Any]]] = {}
+        for row in latest_list:
+            b_id = int(row["branch_id"])
+            semesters_by_branch.setdefault(b_id, []).append(row)
+
+        department_groups: list[dict[str, Any]] = []
+        for branch in branches:
+            b_id = int(branch["id"])
+            sem_rows = semesters_by_branch.get(b_id, [])
+            fac_info = faculty_by_branch.get(
+                b_id, {"faculty_count": 0, "faculty_capacity_hours": 0.0}
+            )
+            if not sem_rows and fac_info["faculty_count"] == 0:
+                continue
+
+            dept_students = sum(int(r["total_students"]) for r in sem_rows)
+            dept_divisions = sum(int(r["total_divisions"]) for r in sem_rows)
+            dept_theory = round(sum(float(r["overall_theory_hours"]) for r in sem_rows), 2)
+            dept_lab = round(sum(float(r["overall_lab_hours"]) for r in sem_rows), 2)
+            dept_total = round(sum(float(r["overall_total_hours"]) for r in sem_rows), 2)
+            cap_hours = round(float(fac_info["faculty_capacity_hours"]), 2)
+            diff_hours = round(cap_hours - dept_total, 2)
+
+            if diff_hours > 0:
+                status = "Surplus"
+            elif diff_hours < 0:
+                status = "Shortage"
+            else:
+                status = "Balanced"
+
+            sem_nums = [str(r["semester_number"]) for r in sem_rows]
+            department_groups.append(
+                {
+                    "branch_id": b_id,
+                    "branch_code": branch["code"],
+                    "branch_name": branch["name"],
+                    "category": branch.get("category", "FET"),
+                    "programme_level": branch.get("programme_level", "B.Tech"),
+                    "semester_count": len(sem_rows),
+                    "semester_labels": f"Sem {', '.join(sem_nums)}" if sem_nums else "No term sems",
+                    "semesters": sem_rows,
+                    "total_students": dept_students,
+                    "total_divisions": dept_divisions,
+                    "overall_theory_hours": dept_theory,
+                    "overall_lab_hours": dept_lab,
+                    "overall_total_hours": dept_total,
+                    "faculty_count": fac_info["faculty_count"],
+                    "faculty_capacity_hours": cap_hours,
+                    "difference_hours": diff_hours,
+                    "capacity_status": status,
+                }
+            )
+
         total_students = sum(r["total_students"] for r in latest_list)
         total_divisions = sum(r["total_divisions"] for r in latest_list)
         total_overall_theory = round(sum(r["overall_theory_hours"] for r in latest_list), 2)
         total_overall_lab = round(sum(r["overall_lab_hours"] for r in latest_list), 2)
         total_overall_hours = round(sum(r["overall_total_hours"] for r in latest_list), 2)
+        total_faculty_count = sum(d["faculty_count"] for d in department_groups)
+        total_faculty_capacity = round(sum(d["faculty_capacity_hours"] for d in department_groups), 2)
+        grand_diff = round(total_faculty_capacity - total_overall_hours, 2)
 
         return {
             "faculty": "FACULTY OF ENGINEERING AND TECHNOLOGY",
             "term_type": normalized_term,
             "branch_count": len(branches),
+            "active_department_count": len(department_groups),
             "configured_branch_semesters": len(latest_list),
             "total_students": total_students,
             "total_divisions": total_divisions,
             "overall_theory_hours": total_overall_theory,
             "overall_lab_hours": total_overall_lab,
             "overall_total_hours": total_overall_hours,
+            "total_faculty_count": total_faculty_count,
+            "total_faculty_capacity_hours": total_faculty_capacity,
+            "grand_difference_hours": grand_diff,
+            "department_groups": department_groups,
             "latest_semesters": latest_list,
         }

@@ -18,8 +18,12 @@ from backend.calculator import (
 from backend.database import DuplicateCalculationError, HayagrivaDatabase
 from backend.exporters import (
     export_csv,
+    export_department_overview_pdf,
+    export_department_overview_xlsx,
     export_faculty_pdf,
     export_faculty_xlsx,
+    export_overview_pdf,
+    export_overview_xlsx,
     export_pdf,
     export_xlsx,
 )
@@ -324,6 +328,98 @@ class HayagrivaTests(unittest.TestCase):
             self.assertEqual(repaired["per_div_total_hours"], 21)
             self.assertEqual(repaired["overall_lab_hours"], 112)
             self.assertEqual(repaired["overall_total_hours"], 294)
+
+    def test_overview_department_grouping_capacity_comparison_and_exports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = HayagrivaDatabase(Path(tmp))
+            branches = {b["code"]: b for b in db.list_branches()}
+            cse = branches["CSE"]
+            it = branches["IT"]
+
+            # Save Sem 3 and Sem 5 for CSE (both Odd Term -> grouped together under CSE)
+            db.save_snapshot(
+                branch_id=cse["id"],
+                semester_number=3,
+                total_students=300,
+                division_capacity=75,  # 4 divs
+                subjects=[{"subject_name": "DSA", "theory_credits": 4, "lab_credits": 1, "lab_batches": 2}],  # 4 + 4 = 8/div -> 32 hrs
+                timeline_label="AY 2026-27 • Odd Term",
+            )
+            db.save_snapshot(
+                branch_id=cse["id"],
+                semester_number=5,
+                total_students=150,
+                division_capacity=75,  # 2 divs
+                subjects=[{"subject_name": "CN", "theory_credits": 3, "lab_credits": 1, "lab_batches": 2}],  # 3 + 4 = 7/div -> 14 hrs
+                timeline_label="AY 2026-27 • Odd Term",
+            )
+            # Save Sem 1 for IT (Odd Term)
+            db.save_snapshot(
+                branch_id=it["id"],
+                semester_number=1,
+                total_students=150,
+                division_capacity=75,  # 2 divs
+                subjects=[{"subject_name": "Math", "theory_credits": 4, "lab_credits": 0, "lab_batches": 0}],  # 4/div -> 8 hrs
+                timeline_label="AY 2026-27 • Odd Term",
+            )
+
+            # Faculty Meta: CSE capacity = 40 hrs (Shortage: 40 - 46 = -6), IT capacity = 20 hrs (Surplus: 20 - 8 = +12)
+            db.create_faculty(cse["id"], "Professor", "Dr. One", "MIS101", 20, "")
+            db.create_faculty(cse["id"], "Assistant Professor", "Prof. Two", "MIS102", 20, "")
+            db.create_faculty(it["id"], "Assistant Professor", "Prof. Three", "MIS201", 20, "")
+
+            ov = db.get_fet_overview("Odd Term")
+            self.assertEqual(ov["active_department_count"], 2)
+            self.assertEqual(ov["configured_branch_semesters"], 3)
+            self.assertEqual(ov["overall_total_hours"], 54)
+            self.assertEqual(ov["total_faculty_capacity_hours"], 60)
+            self.assertEqual(ov["grand_difference_hours"], 6)
+
+            groups_by_code = {g["branch_code"]: g for g in ov["department_groups"]}
+            cse_grp = groups_by_code["CSE"]
+            self.assertEqual(cse_grp["semester_labels"], "Sem 3, 5")
+            self.assertEqual(cse_grp["overall_total_hours"], 46)
+            self.assertEqual(cse_grp["faculty_capacity_hours"], 40)
+            self.assertEqual(cse_grp["difference_hours"], -6)
+            self.assertEqual(cse_grp["capacity_status"], "Shortage")
+
+            it_grp = groups_by_code["IT"]
+            self.assertEqual(it_grp["semester_labels"], "Sem 1")
+            self.assertEqual(it_grp["overall_total_hours"], 8)
+            self.assertEqual(it_grp["faculty_capacity_hours"], 20)
+            self.assertEqual(it_grp["difference_hours"], 12)
+            self.assertEqual(it_grp["capacity_status"], "Surplus")
+
+            ov_xlsx = export_overview_xlsx(ov)
+            with zipfile.ZipFile(BytesIO(ov_xlsx), "r") as zf:
+                self.assertIn("xl/worksheets/sheet1.xml", zf.namelist())
+                xml_txt = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                self.assertIn("Sem 3, 5", xml_txt)
+                self.assertIn("Shortage", xml_txt)
+                self.assertIn("Surplus", xml_txt)
+
+            ov_pdf = export_overview_pdf(ov)
+            self.assertTrue(ov_pdf.startswith(b"%PDF-1.4"))
+            self.assertIn(b"Sem 3, 5", ov_pdf)
+            self.assertIn(b"-6 hrs", ov_pdf)
+            self.assertIn(b"+12 hrs", ov_pdf)
+            self.assertIn(b"%%EOF", ov_pdf)
+
+            cse_faculty = db.list_faculty(cse["id"])
+            dept_xlsx = export_department_overview_xlsx(cse_grp, "Odd Term", cse_faculty)
+            with zipfile.ZipFile(BytesIO(dept_xlsx), "r") as zf:
+                self.assertIn("xl/worksheets/sheet1.xml", zf.namelist())
+                dept_xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                self.assertIn("CSE", dept_xml)
+                self.assertIn("MIS101", dept_xml)
+                self.assertIn("-6", dept_xml)
+
+            dept_pdf = export_department_overview_pdf(cse_grp, "Odd Term", cse_faculty)
+            self.assertTrue(dept_pdf.startswith(b"%PDF-1.4"))
+            self.assertIn(b"CSE (Odd Term) Workload vs. Faculty Capacity", dept_pdf)
+            self.assertIn(b"MIS101", dept_pdf)
+            self.assertIn(b"-6 hrs/wk (Shortage)", dept_pdf)
+            self.assertIn(b"%%EOF", dept_pdf)
 
 
 if __name__ == "__main__":

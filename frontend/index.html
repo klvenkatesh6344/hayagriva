@@ -492,43 +492,64 @@
       </div>
 
       <section class="card">
-        <div class="section-head">
+        <div class="overview-top-bar">
+          <div class="term-toggle" role="group" aria-label="Select Academic Term">
+            <button class="term-toggle-btn active" data-ov-term="Odd Term" type="button">Odd Term (Sem 1, 3, 5, 7)</button>
+            <button class="term-toggle-btn" data-ov-term="Even Term" type="button">Even Term (Sem 2, 4, 6, 8)</button>
+          </div>
+          <div class="overview-search-bar">
+            <input id="overview-search" class="search-input" type="search" placeholder="Search dept or sem (e.g. CSE, Sem 3, CSE 5)..." autocomplete="off">
+            <select id="overview-sem-filter" aria-label="Filter by semester">
+              <option value="">All Odd Semesters</option>
+            </select>
+            <button id="refresh-overview-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
+          </div>
+        </div>
+
+        <div class="section-head" style="margin-top: 14px;">
           <div>
             <div class="eyebrow">FACULTY OF ENGINEERING AND TECHNOLOGY</div>
             <h2>FET Institution-Wide Workload Summary</h2>
             <p class="muted" id="overview-term-subtitle">Showing grand metrics for Odd Term semesters (Sem 1, 3, 5, 7).</p>
           </div>
-          <div class="overview-controls">
-            <div class="term-toggle" role="group" aria-label="Select Academic Term">
-              <button class="term-toggle-btn active" data-ov-term="Odd Term" type="button">Odd Term (Sem 1, 3, 5, 7)</button>
-              <button class="term-toggle-btn" data-ov-term="Even Term" type="button">Even Term (Sem 2, 4, 6, 8)</button>
-            </div>
-            <button id="refresh-overview-btn" class="btn btn-outline btn-sm" type="button">Refresh</button>
-          </div>
         </div>
 
         <div class="kpi-row" id="overview-kpis"></div>
 
-        <div class="table-wrap" style="margin-top: 18px;">
+        <div class="overview-section-title">
+          <div class="eyebrow">DEPARTMENT COMPARISON</div>
+          <h3>Grand Workload vs. Faculty Meta Work Capacity</h3>
+          <p class="muted small">Difference = Faculty Work Capacity &minus; Department Grand Workload (<strong>+</strong> indicates surplus capacity; <strong>&minus;</strong> indicates capacity shortage).</p>
+        </div>
+
+        <div class="table-wrap" style="margin-top: 10px;">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Branch</th>
-                <th class="num">Sem</th>
-                <th>Timeline</th>
-                <th>Curriculum Ref</th>
-                <th class="num">Students</th>
-                <th class="num">Divisions</th>
-                <th class="num">Per-Div Hrs</th>
-                <th class="num">Overall Theory</th>
-                <th class="num">Overall Lab</th>
-                <th class="num col-emphasis">Overall Hrs/Wk</th>
-                <th></th>
+                <th class="num">S.No</th>
+                <th>Department</th>
+                <th>Grouped Semesters</th>
+                <th class="num">Students / Divs</th>
+                <th class="num">Theory Hrs</th>
+                <th class="num">Lab Hrs</th>
+                <th class="num col-emphasis">Grand Workload</th>
+                <th class="num">Faculty Staff</th>
+                <th class="num">Work Capacity</th>
+                <th class="num">Difference (Cap &minus; Load)</th>
+                <th>Status</th>
               </tr>
             </thead>
-            <tbody id="overview-tbody"></tbody>
+            <tbody id="overview-dept-tbody"></tbody>
+            <tfoot id="overview-dept-tfoot"></tfoot>
           </table>
         </div>
+
+        <div class="overview-section-title" style="margin-top: 26px;">
+          <div class="eyebrow">GROUPED SEMESTER DETAILS</div>
+          <h3>Department-Grouped Semester Breakdown</h3>
+        </div>
+
+        <div id="overview-grouped-depts" class="overview-groups-wrap"></div>
       </section>
     </div>
   </main>

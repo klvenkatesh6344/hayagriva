@@ -18,8 +18,12 @@ from .calculator import calculate_semester_workload, parse_faculty_csv, parse_su
 from .database import DuplicateCalculationError, HayagrivaDatabase
 from .exporters import (
     export_csv,
+    export_department_overview_pdf,
+    export_department_overview_xlsx,
     export_faculty_pdf,
     export_faculty_xlsx,
+    export_overview_pdf,
+    export_overview_xlsx,
     export_pdf,
     export_xlsx,
 )
@@ -146,6 +150,76 @@ def make_handler(ctx: HayagrivaAppContext) -> type[BaseHTTPRequestHandler]:
                 if path == "/api/overview":
                     term_filter = qs.get("term", [None])[0]
                     self._send_json(HTTPStatus.OK, ctx.db.get_fet_overview(term_filter))
+                    return
+
+                if path in ("/api/overview/export/xlsx", "/api/overview/export/pdf"):
+                    term_filter = qs.get("term", ["Odd Term"])[0]
+                    ov = ctx.db.get_fet_overview(term_filter)
+                    safe_term = re.sub(r"[^A-Za-z0-9]+", "_", ov["term_type"]).strip("_")
+                    stem = f"Hayagriva_FET_Overview_{safe_term}"
+                    if path.endswith("/xlsx"):
+                        self._send_bytes(
+                            HTTPStatus.OK,
+                            export_overview_xlsx(ov),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            f"{stem}.xlsx",
+                        )
+                    else:
+                        self._send_bytes(
+                            HTTPStatus.OK,
+                            export_overview_pdf(ov),
+                            "application/pdf",
+                            f"{stem}.pdf",
+                        )
+                    return
+
+                if path in ("/api/overview/department/export/xlsx", "/api/overview/department/export/pdf"):
+                    if "branch_id" not in qs or not qs["branch_id"][0]:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "branch_id query parameter is required."})
+                        return
+                    b_id = int(qs["branch_id"][0])
+                    branch = ctx.db.get_branch(b_id)
+                    if not branch:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Department branch not found."})
+                        return
+                    term_filter = qs.get("term", ["Odd Term"])[0]
+                    ov = ctx.db.get_fet_overview(term_filter)
+                    group = next(
+                        (g for g in ov["department_groups"] if int(g["branch_id"]) == b_id),
+                        {
+                            "branch_id": b_id,
+                            "branch_code": branch["code"],
+                            "branch_name": branch["name"],
+                            "semester_labels": "No term sems",
+                            "semesters": [],
+                            "total_students": 0,
+                            "total_divisions": 0,
+                            "overall_theory_hours": 0.0,
+                            "overall_lab_hours": 0.0,
+                            "overall_total_hours": 0.0,
+                            "faculty_count": 0,
+                            "faculty_capacity_hours": 0.0,
+                            "difference_hours": 0.0,
+                            "capacity_status": "Balanced",
+                        },
+                    )
+                    members = ctx.db.list_faculty(b_id)
+                    safe_term = re.sub(r"[^A-Za-z0-9]+", "_", ov["term_type"]).strip("_")
+                    stem = f"Hayagriva_{branch['code']}_{safe_term}_Workload_vs_Capacity"
+                    if path.endswith("/xlsx"):
+                        self._send_bytes(
+                            HTTPStatus.OK,
+                            export_department_overview_xlsx(group, ov["term_type"], members),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            f"{stem}.xlsx",
+                        )
+                    else:
+                        self._send_bytes(
+                            HTTPStatus.OK,
+                            export_department_overview_pdf(group, ov["term_type"], members),
+                            "application/pdf",
+                            f"{stem}.pdf",
+                        )
                     return
 
                 if path == "/api/faculty":
